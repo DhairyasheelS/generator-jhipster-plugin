@@ -23,6 +23,6 @@ test('stripSecrets removes those lines and keeps the rest', () => {
   const { jdl, removed } = stripSecrets(JDL);
   assert.deepEqual(removed, ['jwtSecretKey', 'rememberMeKey']);
   assert.doesNotMatch(jdl, /c2VjcmV0|"abc"/);
-  assert.match(jdl, /baseName shop\n    packageName com\.example\.shop/);
+  assert.match(jdl, /baseName shop\n {4}packageName com\.example\.shop/);
   assert.match(jdl, /entity Token \{ jwtSecretKey String \}/, 'fields named like secrets stay');
 });

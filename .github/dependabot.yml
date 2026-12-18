@@ -1,0 +1,18 @@
+version: 2
+updates:
+  # The workflows pin actions by commit SHA; Dependabot keeps the SHA and its tag comment current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+  # Dev tools only (ESLint): the plugin has no runtime dependencies.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      dev-tools:
+        patterns: ['*']

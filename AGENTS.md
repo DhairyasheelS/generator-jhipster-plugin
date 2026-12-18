@@ -24,13 +24,15 @@ An agent plugin for [JHipster](https://www.jhipster.tech). It does not wrap the 
 ## Commands
 
 ```bash
+npm install        # dev tools only (ESLint); the plugin itself has no dependencies
 npm run check      # manifests, skill frontmatter and size, relative links, hook paths
+npm run lint       # ESLint on every .mjs file
 npm run test:unit  # fast, no generator needed
 npm test           # also runs the integration tests against the generator-jhipster on PATH
 claude plugin validate .
 claude --plugin-dir .   # try the plugin locally
 ```
 
-Run `npm run check` and `npm test` before considering a change done. CI runs both on Node 22 and 24 with JHipster 9.5.0.
+Run `npm run check`, `npm run lint` and `npm test` before considering a change done. CI runs them on Node 22 and 24 with JHipster 9.5.0, on Windows, and against the next JHipster major; see [docs/CI.md](docs/CI.md).
 
 When changing a skill, try it in a real session on a generated app (the script is in [docs/TESTING.md](docs/TESTING.md)), and keep the version in `package.json` and every `*-plugin/plugin.json` in step (`npm run check` enforces it). Releases are tags; see [docs/RELEASING.md](docs/RELEASING.md).
