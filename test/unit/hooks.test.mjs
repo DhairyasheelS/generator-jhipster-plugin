@@ -84,17 +84,47 @@ test('guardEdit can be turned off by the user', () => {
 });
 
 test('guardBash denies a full jhipster jdl run on a project with entities', () => {
-  for (const command of ['jhipster jdl model.jdl', 'cd x && jhipster import-jdl model.jdl --force', 'npx -y generator-jhipster jdl m.jdl']) {
+  for (const command of [
+    'jhipster jdl model.jdl',
+    'cd x && jhipster import-jdl model.jdl --force',
+    'npx -y generator-jhipster jdl m.jdl',
+    './node_modules/.bin/jhipster jdl app.jdl',
+    'node_modules\\.bin\\jhipster.cmd jdl app.jdl',
+  ]) {
     assert.ok(guardBash({ cwd: project, tool_input: { command } })?.deny, command);
   }
   assert.ok(guardBash({ cwd: project, command: 'jhipster jdl model.jdl' })?.deny, 'beforeShellExecution input');
 });
 
 test('guardBash allows --json-only, an explicit full run, other commands, and new projects', () => {
-  assert.equal(guardBash({ cwd: project, tool_input: { command: 'jhipster jdl model.jdl --json-only' } }), undefined);
-  assert.equal(guardBash({ cwd: project, tool_input: { command: 'JHIPSTER_AGENT_FULL=1 jhipster jdl model.jdl' } }), undefined);
+  for (const command of ['jhipster jdl model.jdl --json-only', 'JHIPSTER_AGENT_FULL=1 jhipster jdl model.jdl', 'env JHIPSTER_AGENT_FULL=1 jhipster jdl model.jdl']) {
+    assert.equal(guardBash({ cwd: project, tool_input: { command } }), undefined, command);
+  }
   assert.equal(guardBash({ cwd: project, tool_input: { command: 'jhipster export-jdl model.jdl' } }), undefined);
   assert.equal(guardBash({ cwd: empty, tool_input: { command: 'jhipster jdl app.jdl' } }), undefined);
+});
+
+test('guardBash scopes full-run escape flags to their own command segment', () => {
+  for (const command of [
+    'echo --json-only && jhipster jdl model.jdl',
+    'echo JHIPSTER_AGENT_FULL=1 && jhipster jdl model.jdl',
+    'echo --json-only | jhipster jdl model.jdl',
+    'jhipster jdl model.jdl && echo --json-only',
+  ]) {
+    assert.ok(guardBash({ cwd: project, tool_input: { command } })?.deny, command);
+  }
+});
+
+test('hooks/hooks.json covers apply_patch and PowerShell like the installer', () => {
+  const hooks = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../hooks/hooks.json'), 'utf8'));
+  const tools = event => (hooks.hooks[event] ?? []).flatMap(g => (g.matcher ? g.matcher.split('|') : []));
+  for (const event of ['PreToolUse', 'PostToolUse']) {
+    for (const tool of ['Edit', 'Write', 'MultiEdit', 'apply_patch']) {
+      assert.ok(tools(event).includes(tool), `${event} matcher must include ${tool}`);
+    }
+  }
+  assert.ok(tools('PreToolUse').includes('Bash'), 'shell matcher includes Bash');
+  assert.ok(tools('PreToolUse').includes('PowerShell'), 'shell matcher includes PowerShell');
 });
 
 test('configWrite catches shell writes to generator-owned files and the escape variable', () => {
@@ -110,6 +140,16 @@ test('configWrite catches shell writes to generator-owned files and the escape v
     `node -e "fs.writeFileSync('.yo-rc.json', x)"`,
     'JHIPSTER_AGENT_ALLOW_CONFIG_EDITS=1 jhipster jdl x.jdl',
     'export JHIPSTER_AGENT_ALLOW_CONFIG_EDITS=1',
+    'Set-Content .jhipster/Product.json "{}"',
+    'Add-Content -Path .yo-rc.json -Value x',
+    'Out-File .jhipster\\Product.json',
+    'Remove-Item .yo-rc.json',
+    'Set-Content .\\.yo-rc.json "{}"',
+    'Remove-Item .jhipster\\Product.json',
+    'Move-Item src/x .jhipster\\Product.json',
+    'New-Item .jhipster\\Product.json',
+    'Copy-Item /tmp/x.json .jhipster\\Product.json',
+    'Copy-Item /tmp/x.json .yo-rc.json -Force',
   ]) {
     assert.ok(configWrite(command), command);
   }
@@ -119,6 +159,9 @@ test('configWrite catches shell writes to generator-owned files and the escape v
     'jq .entities .yo-rc.json',
     'grep -r name .jhipster/',
     'cp .yo-rc.json /tmp/backup.json',
+    'Copy-Item .yo-rc.json /tmp/backup.json',
+    'Get-Content .yo-rc.json',
+    'Get-ChildItem .jhipster',
     'git checkout -- .yo-rc.json',
     'sed -i s/a/b/ src/A.java && cat .yo-rc.json',
     'ls .jhipster',
@@ -139,11 +182,19 @@ test('guardBash denies shell writes to .yo-rc.json, unless the user allowed conf
 });
 
 test('guardBash asks the user before the helper deletes an entity or model removals', () => {
-  for (const command of ['node "/p/scripts/jh.mjs" remove Category --yes', 'node jh.mjs apply model.jdl --allow-removals', 'node jh.mjs export m.jdl && node jh.mjs remove Tag --yes']) {
+  for (const command of [
+    'node "/p/scripts/jh.mjs" remove Category --yes',
+    'node jh.mjs apply model.jdl --allow-removals',
+    'node jh.mjs apply --allow-removals model.jdl',
+    'node jh.mjs export m.jdl && node jh.mjs remove Tag --yes',
+    'node jh.mjs remove --yes Product',
+    'node jh.mjs remove Product "--yes"',
+    'node jh.mjs remove "--yes" Product',
+  ]) {
     assert.ok(destructiveHelperRun(command), command);
     assert.ok(guardBash({ cwd: project, tool_input: { command } }).ask, command);
   }
-  for (const command of ['node jh.mjs remove Category', 'node jh.mjs remove Category --dry-run', 'node jh.mjs apply model.jdl', 'node jh.mjs apply model.jdl --dry-run']) {
+  for (const command of ['node jh.mjs remove Category', 'node jh.mjs remove Category --dry-run', 'node jh.mjs remove --yes Category --dry-run', 'node jh.mjs apply model.jdl', 'node jh.mjs apply model.jdl --dry-run']) {
     assert.equal(destructiveHelperRun(command), undefined, command);
   }
 });

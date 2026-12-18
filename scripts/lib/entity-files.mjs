@@ -14,15 +14,42 @@ export function entityFiles(projectDir, entity) {
   // A longer entity name that starts with this one (Customer, CustomerOrder) must not match.
   const longer = listEntities(projectDir).filter(n => n !== entity && n.startsWith(entity));
   const k = kebab(entity);
+  const frontend = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const classSuffixes = [
+    '',
+    'Asserts',
+    'Test',
+    'TestSamples',
+    'Resource',
+    'ResourceIT',
+    'Service',
+    'ServiceImpl',
+    'ServiceTest',
+    'Repository',
+    'RepositoryWithBagRelationships',
+    'RepositoryWithBagRelationshipsImpl',
+    'RepositoryInternal',
+    'RepositoryInternalImpl',
+    'SearchRepository',
+    'SearchRepositoryInternal',
+    'SearchRepositoryInternalImpl',
+    'QueryService',
+    'Criteria',
+    'DTO',
+    'Mapper',
+    'MapperTest',
+  ];
+  const generatedClass = base =>
+    classSuffixes.some(suffix => base === `${entity}${suffix}.java` || base === `${entity}${suffix}.kt`);
   const matchers = [
     rel => rel === `.jhipster/${entity}.json`,
-    (rel, base) => base.endsWith('.java') && new RegExp(`^${entity}(?=[A-Z.])`).test(base) && !longer.some(n => base.startsWith(n)),
-    (rel, base) => base.endsWith('.kt') && new RegExp(`^${entity}(?=[A-Z.])`).test(base) && !longer.some(n => base.startsWith(n)),
+    (rel, base) => generatedClass(base) && !longer.some(n => base.startsWith(n)),
     (rel, base) => new RegExp(`_added_entity_(constraints_)?${entity}\\.xml$`).test(base),
     rel => rel.includes('/fake-data/') && path.posix.basename(rel) === `${snake(entity)}.csv`,
     rel => rel.includes('/i18n/') && path.posix.basename(rel) === `${camel(entity)}.json`,
     rel => rel.includes(`/entities/${k}/`),
-    (rel, base) => /\.(ts|tsx|vue)$/.test(base) && base.startsWith(`${k}.`),
+    rel => new RegExp(`/shared/model/${frontend}\\.model\\.tsx?$`).test(rel),
+    rel => new RegExp(`/cypress/e2e/entity/${frontend}\\.cy\\.ts$`).test(rel),
   ];
   const out = [];
   const walk = dir => {

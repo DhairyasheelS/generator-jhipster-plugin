@@ -1,6 +1,6 @@
 # Install for each coding agent
 
-The same five skills and the same helper (`scripts/jh.mjs`) serve every agent. What differs is how an agent loads them:
+The same six skills and the same helper (`scripts/jh.mjs`) serve every agent. What differs is how an agent loads them:
 
 - **As a plugin**, where the agent has a plugin system: skills, hooks and helper come in one install and update together.
 - **With the installer**, for any agent that reads `SKILL.md` skills: it copies the skills into the agent's skills folder and, for Codex and Cursor, can add the hooks.
@@ -72,17 +72,17 @@ npx github:avdev4j/generator-jhipster-plugin --agent <agent> [--global] [--hooks
 
 | Option | Effect |
 | :- | :- |
-| `--agent <names>` | One or more of `agents` (default), `claude`, `codex`, `copilot`, `cursor`, `opencode`, `windsurf`, `antigravity`, `kiro`, comma-separated, or `all`. `--list` prints each agent's folders. |
+| `--agent <names>` | One or more of `agents` (default), `claude`, `codex`, `copilot`, `cursor`, `opencode`, `windsurf`, `antigravity`, `kiro`, comma-separated, or `all`. `--list` prints each agent's folders. With `--uninstall`, omitting `--agent` removes every agent's installed artifacts. |
 | `--global` | Install for your user account instead of the current project. |
 | `--project <dir>` | The project to install into (default: the current folder). |
 | `--hooks` | Also install the hooks, for `codex` and `cursor`. Existing hooks in the file are kept. |
-| `--uninstall` | Remove the skills and hooks this installer added, and its helper copy. Nothing else is touched. |
+| `--uninstall` | Remove the skills and hooks this installer added, and its helper copy once no remaining installation references it. Nothing else is touched. |
 | `--dry-run` | Print what would change. |
 
 What it does:
 
 1. Copies the helper to `~/.jhipster-agent-plugin` (`--home` or `JHIPSTER_AGENT_HOME` to change it), so skills and hooks keep working when the clone or the npx cache is gone.
-2. Copies each skill as `jhipster-<name>` (`jhipster-setup`, `jhipster-new-app`, `jhipster-jdl`, `jhipster-entities`, `jhipster-upgrade`) into the agent's skills folder, with the helper's absolute path written in. A folder of the same name that it did not create is left alone.
+2. Copies each skill as `jhipster-<name>` (`jhipster-setup`, `jhipster-new-app`, `jhipster-jdl`, `jhipster-entities`, `jhipster-deploy`, `jhipster-upgrade`) into the agent's skills folder, with the helper's absolute path written in. A folder of the same name that it did not create is left alone.
 3. With `--hooks`, merges the hooks into `.codex/hooks.json` or `.cursor/hooks.json` (or the user-level file with `--global`).
 
 Skill folders per agent (project, then `--global`):

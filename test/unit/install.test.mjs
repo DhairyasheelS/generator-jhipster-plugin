@@ -28,6 +28,10 @@ test('addHooks and removeOurHooks round-trip and keep the user hooks', () => {
   const mine = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] } };
   const withOurs = addHooks(mine, { helper: 'node "/h/scripts/jh.mjs"', format: 'claude' });
   assert.ok(withOurs.hooks.SessionStart && withOurs.hooks.PreToolUse.length === 2);
+  const preMatchers = withOurs.hooks.PreToolUse.map(g => g.matcher);
+  assert.ok(preMatchers.some(m => m.split('|').includes('apply_patch')), 'file matcher includes apply_patch');
+  assert.ok(preMatchers.some(m => m.split('|').includes('PowerShell')), 'shell matcher includes PowerShell');
+  assert.ok(withOurs.hooks.PostToolUse[0].matcher.split('|').includes('apply_patch'), 'post-write matcher includes apply_patch');
   assert.deepEqual(removeOurHooks(withOurs), mine);
 
   const cursor = addHooks({}, { helper: 'node "/h/scripts/jh.mjs"', format: 'cursor' });
@@ -62,6 +66,51 @@ test('install, reinstall and uninstall in a project, leaving foreign skills alon
   assert.ok(!fs.existsSync(path.join(homeDir, '.jhipster-agent-plugin')));
   fs.rmSync(homeDir, { recursive: true, force: true });
   fs.rmSync(project, { recursive: true, force: true });
+});
+
+test('default --uninstall cleans hooks and skills for every agent and removes the helper', () => {
+  const homeDir = tmp();
+  const project = tmp();
+  install({ ...parseArgs(['--agent', 'codex,cursor', '--hooks']), project }, { homeDir });
+  assert.ok(fs.existsSync(path.join(homeDir, '.jhipster-agent-plugin', 'scripts', 'jh.mjs')));
+
+  install({ ...parseArgs(['--uninstall']), project }, { homeDir });
+  assert.ok(!fs.existsSync(path.join(homeDir, '.jhipster-agent-plugin')));
+  const codexHooks = JSON.parse(fs.readFileSync(path.join(project, '.codex', 'hooks.json'), 'utf8'));
+  const cursorHooks = JSON.parse(fs.readFileSync(path.join(project, '.cursor', 'hooks.json'), 'utf8'));
+  assert.deepEqual(codexHooks, { hooks: {} });
+  assert.deepEqual(cursorHooks, { version: 1, hooks: {} });
+  const skills = path.join(project, '.agents', 'skills');
+  assert.deepEqual(fs.existsSync(skills) ? fs.readdirSync(skills) : [], []);
+  assert.ok(!fs.existsSync(path.join(project, '.cursor', 'skills', 'jhipster-setup')));
+  fs.rmSync(homeDir, { recursive: true, force: true });
+  fs.rmSync(project, { recursive: true, force: true });
+});
+
+test('partial --uninstall keeps the helper while another agent or project still references it', () => {
+  const homeDir = tmp();
+  const projectA = tmp();
+  const projectB = tmp();
+  install({ ...parseArgs(['--agent', 'codex,cursor', '--hooks']), project: projectA }, { homeDir });
+  install({ ...parseArgs(['--agent', 'cursor', '--hooks']), project: projectB }, { homeDir });
+
+  install({ ...parseArgs(['--agent', 'cursor', '--uninstall']), project: projectA }, { homeDir });
+  const helper = path.join(homeDir, '.jhipster-agent-plugin', 'scripts', 'jh.mjs');
+  assert.ok(fs.existsSync(helper), 'codex hooks in project A and cursor in project B still need the helper');
+  assert.ok(fs.existsSync(path.join(projectA, '.codex', 'hooks.json')));
+  assert.ok(fs.existsSync(path.join(projectA, '.agents', 'skills', 'jhipster-setup', 'SKILL.md')));
+  assert.ok(!fs.existsSync(path.join(projectA, '.cursor', 'skills', 'jhipster-setup')));
+  assert.ok(fs.existsSync(path.join(projectB, '.cursor', 'skills', 'jhipster-setup', 'SKILL.md')));
+
+  install({ ...parseArgs(['--uninstall']), project: projectA }, { homeDir });
+  assert.ok(fs.existsSync(helper), 'project B still references the helper');
+  assert.ok(!fs.existsSync(path.join(projectA, '.agents', 'skills', 'jhipster-setup')));
+
+  install({ ...parseArgs(['--uninstall']), project: projectB }, { homeDir });
+  assert.ok(!fs.existsSync(path.join(homeDir, '.jhipster-agent-plugin')), 'helper removed after last reference');
+  fs.rmSync(homeDir, { recursive: true, force: true });
+  fs.rmSync(projectA, { recursive: true, force: true });
+  fs.rmSync(projectB, { recursive: true, force: true });
 });
 
 test('--global writes under the user home', () => {
