@@ -21,7 +21,7 @@ import { applyJdl } from './lib/apply.mjs';
 import { exportJdl } from './lib/secrets.mjs';
 import { entityFiles } from './lib/entity-files.mjs';
 import { removeEntity } from './lib/remove.mjs';
-import { HOOKS, formatOutput } from './lib/hooks.mjs';
+import { HOOKS, formatOutput, unexpectedValues } from './lib/hooks.mjs';
 import { hooksActive, takeTicket } from './lib/state.mjs';
 
 const MIN_NODE = 22;
@@ -77,6 +77,7 @@ function context(dirArg, json) {
       }
       lines.push(`Config: ${Object.entries(project.config).map(([k, v]) => `${k}=${Array.isArray(v) ? `[${v.join(',')}]` : v}`).join(', ')}`);
       lines.push(`Entities (${project.entities.length}): ${project.entities.join(', ') || 'none'}`);
+      lines.push(...unexpectedValues(project));
     } else {
       lines.push(`No .yo-rc.json in ${start} or above: not inside a JHipster project.`);
     }
