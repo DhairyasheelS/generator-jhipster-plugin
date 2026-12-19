@@ -52,11 +52,60 @@ test('a ticket is single-use, bound to its action and target, and expires', () =
 test('ticketsFor reads the runs a recognized command contains', () => {
   assert.deepEqual(ticketsFor('node "/p/jh.mjs" remove Tag --yes'), [{ action: 'remove', target: 'Tag' }]);
   assert.deepEqual(ticketsFor('node jh.mjs apply m.jdl --allow-removals'), [{ action: 'allow-removals', target: '*' }]);
-  // Recognized as destructive by the guard, but not readable here: approve the kind of run for any target.
-  assert.deepEqual(ticketsFor('node jh.mjs remove --yes'), [
-    { action: 'remove', target: '*' },
-    { action: 'allow-removals', target: '*' },
-  ]);
+  assert.deepEqual(ticketsFor('node jh.mjs remove --yes Tag'), [{ action: 'remove', target: 'Tag' }]);
+  // No entity name to read: no ticket at all, never a wildcard one.
+  assert.deepEqual(ticketsFor('node jh.mjs remove --yes'), []);
+});
+
+// The entities the approval prompt names, and the remove tickets the guard issues.
+function promptAndTickets(command) {
+  const issued = [];
+  const result = guardBash({ cwd: newProject(), tool_input: { command } });
+  for (;;) {
+    const name = ['Foo', 'Bar', 'Baz', 'Product'].find(n => takeTicket(project, { action: 'remove', target: n }));
+    if (!name) break;
+    issued.push(name);
+  }
+  const named = [...(result?.ask ?? '').matchAll(/Deletes the (\S+) entity/g)].map(m => m[1]);
+  return { result, named, issued };
+}
+
+test('the approval prompt and the tickets come from the same reading of the command', () => {
+  for (const [command, expected] of [
+    ['node jh.mjs remove Foo --yes', ['Foo']],
+    ['node jh.mjs remove --yes Foo', ['Foo']],
+    ['node jh.mjs remove --format json Foo --yes', ['Foo']],
+    // Text that only looks like a helper run must not leave a ticket for another entity.
+    ['echo "jh.mjs remove Bar"; node jh.mjs remove Foo --yes', ['Foo']],
+    ['grep "jh.mjs remove Bar" notes.txt && node jh.mjs remove Foo --yes', ['Foo']],
+    ["node jh.mjs remove Foo --yes # jh.mjs remove Bar", ['Foo']],
+    ['node jh.mjs remove Foo --yes && node jh.mjs remove Baz --yes', ['Foo', 'Baz']],
+    ["bash -c 'node jh.mjs remove Foo --yes'", ['Foo']],
+  ]) {
+    const { result, named, issued } = promptAndTickets(command);
+    assert.ok(result?.ask, command);
+    assert.deepEqual(named, expected, `prompt for ${command}`);
+    assert.deepEqual(issued, expected, `tickets for ${command}`);
+    assert.equal(takeTicket(project, { action: 'remove', target: 'Other' }), false, `wildcard ticket for ${command}`);
+  }
+});
+
+test('an entity name the guard cannot validate gets no ticket and is not shown in the prompt', () => {
+  for (const command of [
+    'node jh.mjs remove "Foo;Bar" --yes',
+    'node jh.mjs remove \'Foo Bar\' --yes',
+    'node jh.mjs remove $NAME --yes',
+    'node jh.mjs remove "$(echo Bar)" --yes',
+    'node jh.mjs remove Fo-o --yes',
+    'node jh.mjs remove --yes',
+    'node jh.mjs remove "Foo\nBar" --yes',
+  ]) {
+    const { result, issued } = promptAndTickets(command);
+    assert.ok(result?.ask || result?.deny, command);
+    assert.deepEqual(issued, [], `tickets for ${command}`);
+    assert.equal(takeTicket(project, { action: 'remove', target: 'Other' }), false, `wildcard ticket for ${command}`);
+    assert.doesNotMatch(result.ask ?? result.deny, /Deletes the \S+ entity/, command);
+  }
 });
 
 test('remove --yes runs as before where no hooks run', () => {
