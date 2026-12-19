@@ -14,6 +14,7 @@ import { describeProject, findProjectDir, listEntities } from './project.mjs';
 import { findGenerator } from './generator.mjs';
 import { validateJdl } from './jdl.mjs';
 import { findSecrets } from './secrets.mjs';
+import { issueTicket, markHooksActive } from './state.mjs';
 
 const pluginRoot = () =>
   process.env.JHIPSTER_AGENT_HOME ?? process.env.CLAUDE_PLUGIN_ROOT ?? process.env.PLUGIN_ROOT ?? path.resolve(import.meta.dirname, '..', '..');
@@ -157,6 +158,17 @@ export function destructiveHelperRun(command) {
   return undefined;
 }
 
+/**
+ * The approvals a destructive helper command needs, one per helper run it contains. When the
+ * command was recognized but its parts can't be read here, approve the kind of run for any target.
+ */
+export function ticketsFor(command) {
+  const tickets = [];
+  for (const m of command.matchAll(/jh\.mjs["']?\s+remove\s+["']?([A-Za-z][A-Za-z0-9]*)/g)) tickets.push({ action: 'remove', target: m[1] });
+  if (/jh\.mjs["']?\s+apply\b/.test(command) && /--allow-removals\b/.test(command)) tickets.push({ action: 'allow-removals', target: '*' });
+  return tickets.length ? tickets : [{ action: 'remove', target: '*' }, { action: 'allow-removals', target: '*' }];
+}
+
 const JDL_RUN = /(^|[\s;&|(])(?:npx\s+(?:-y\s+|--yes\s+)?)?(?:jhipster|generator-jhipster)\s+(?:jdl|import-jdl)\b/;
 
 /**
@@ -166,6 +178,17 @@ const JDL_RUN = /(^|[\s;&|(])(?:npx\s+(?:-y\s+|--yes\s+)?)?(?:jhipster|generator
 export function guardBash(input) {
   const command = inputCommand(input);
   if (typeof command !== 'string') return undefined;
+  if (/\bJHIPSTER_AGENT_STATE_DIR\s*=/.test(command)) {
+    return { deny: "This command sets JHIPSTER_AGENT_STATE_DIR, where the plugin keeps the user's approvals. Run the command without it." };
+  }
+  const project = findProjectDir(inputCwd(input));
+  if (project) {
+    try {
+      markHooksActive(project);
+    } catch (error) {
+      process.stderr.write(`jhipster plugin: could not record hook state: ${error.message}\n`);
+    }
+  }
   const write = process.env.JHIPSTER_AGENT_ALLOW_CONFIG_EDITS === '1' ? undefined : configWrite(command);
   if (write) {
     return {
@@ -177,7 +200,19 @@ export function guardBash(input) {
     };
   }
   const destructive = destructiveHelperRun(command);
-  if (destructive) return { ask: destructive };
+  if (destructive) {
+    // The helper refuses these runs without a ticket while the hooks are active, so a form this
+    // guard does not recognize fails instead of running unapproved. The ticket is written before
+    // the user answers; it is single-use and expires, see state.mjs.
+    if (project) {
+      try {
+        for (const ticket of ticketsFor(command)) issueTicket(project, ticket);
+      } catch (error) {
+        process.stderr.write(`jhipster plugin: could not write the approval ticket: ${error.message}\n`);
+      }
+    }
+    return { ask: destructive };
+  }
   if (!JDL_RUN.test(command)) return undefined;
   if (/--json-only\b/.test(command) || /\bJHIPSTER_AGENT_FULL=1\b/.test(command)) return undefined;
   const projectDir = findProjectDir(inputCwd(input));

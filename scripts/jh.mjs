@@ -22,6 +22,7 @@ import { exportJdl } from './lib/secrets.mjs';
 import { entityFiles } from './lib/entity-files.mjs';
 import { removeEntity } from './lib/remove.mjs';
 import { HOOKS, formatOutput } from './lib/hooks.mjs';
+import { hooksActive, takeTicket } from './lib/state.mjs';
 
 const MIN_NODE = 22;
 
@@ -112,6 +113,10 @@ function apply(file, { dryRun, allowRemovals, json }) {
     process.stderr.write(`No .yo-rc.json above ${full}. To create an application, run \`jhipster jdl <file>\` in an empty folder (see the jhipster:new-app skill).\n`);
     return 1;
   }
+  if (allowRemovals && !dryRun && !approved(projectDir, { action: 'allow-removals', target: '*' })) {
+    process.stderr.write(unapproved(`apply ${file} --allow-removals`, 'Without removals to make, run it without --allow-removals.'));
+    return 1;
+  }
   const generator = findGenerator(projectDir);
   if (!generator) {
     process.stderr.write('generator-jhipster was not found. Run the jhipster:setup skill.\n');
@@ -196,6 +201,10 @@ function remove(entity, { dryRun, json }) {
     process.stderr.write('Not inside a JHipster project.\n');
     return 1;
   }
+  if (!dryRun && !approved(projectDir, { action: 'remove', target: entity })) {
+    process.stderr.write(unapproved(`remove ${entity} --yes`));
+    return 1;
+  }
   const result = removeEntity(projectDir, entity, { dryRun });
   if (result.ok && dryRun) result.needsConfirmation = CONFIRM_REMOVE(entity);
   if (json) {
@@ -218,6 +227,19 @@ function remove(entity, { dryRun, json }) {
   process.stdout.write(lines.join('\n') + '\n');
   return 0;
 }
+
+/**
+ * Whether a destructive run may go ahead. Where the plugin's hooks run, the shell guard asks the
+ * user to approve these commands and leaves a one-time ticket: no ticket means the guard did not
+ * recognize the command, so the user was never asked. Where no hooks run, the flags and the
+ * skills' stops are the safeguard, as before.
+ */
+function approved(projectDir, ticket) {
+  return !hooksActive(projectDir) || takeTicket(projectDir, ticket);
+}
+
+const unapproved = (command, extra = '') =>
+  `REFUSED, nothing was changed: the user did not approve this run. The plugin's hooks are active in this project and ask the user before \`${command}\`, but they did not see this command. Run it as a plain command, \`node "${path.resolve(process.argv[1])}" ${command}\`, not through a variable, an alias, eval or a script, so the user is asked.${extra ? ` ${extra}` : ''}\n`;
 
 async function hook(name, format) {
   const spec = HOOKS[name];

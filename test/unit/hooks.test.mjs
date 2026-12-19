@@ -7,7 +7,10 @@ import { configWrite, destructiveHelperRun, formatOutput, guardBash, guardEdit, 
 
 let project;
 let empty;
+let state;
 before(() => {
+  state = fs.mkdtempSync(path.join(os.tmpdir(), 'jh-hooks-state-'));
+  process.env.JHIPSTER_AGENT_STATE_DIR = state;
   project = fs.mkdtempSync(path.join(os.tmpdir(), 'jh-hooks-'));
   fs.writeFileSync(
     path.join(project, '.yo-rc.json'),
@@ -19,6 +22,8 @@ before(() => {
   empty = fs.mkdtempSync(path.join(os.tmpdir(), 'jh-hooks-empty-'));
 });
 after(() => {
+  delete process.env.JHIPSTER_AGENT_STATE_DIR;
+  fs.rmSync(state, { recursive: true, force: true });
   fs.rmSync(project, { recursive: true, force: true });
   fs.rmSync(empty, { recursive: true, force: true });
 });
