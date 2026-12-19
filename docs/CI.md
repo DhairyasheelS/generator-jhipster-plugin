@@ -30,4 +30,13 @@ CI only protects `main` if a pull request can't be merged while it fails. Set th
    - `ubuntu-latest, Node 24, JHipster 10.0.0-beta.0`
 5. Save. Admins can still bypass it if they add themselves to the **Bypass list**; leave the list empty to hold everyone to it.
 
+### Release tags
+
+Users pin installs to release tags, so a tag must never move once it is pushed. Add a second ruleset in **Settings → Rules → Rulesets → New ruleset → New tag ruleset**:
+
+1. Name it `releases`, set **Enforcement status** to **Active**.
+2. Under **Targets**, add a target by pattern: `v*`.
+3. Turn on **Restrict updates**, **Restrict deletions** and **Block force pushes**. Leave creations allowed, or the release steps in [RELEASING.md](RELEASING.md) can't push a new tag.
+4. Save.
+
 When the matrix changes (a new JHipster or Node version), update the required checks in the same pull request, or merges block on a check that no longer runs.

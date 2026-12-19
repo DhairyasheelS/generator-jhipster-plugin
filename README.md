@@ -38,6 +38,8 @@ In Claude Code:
 /plugin install jhipster@jhipster-plugins
 ```
 
+These commands follow `main`. To install a released version only, add the tag: `/plugin marketplace add avdev4j/generator-jhipster-plugin#v0.3.0` (other agents: [Pin a release](docs/INSTALL.md#pin-a-release)).
+
 To try a local checkout: `claude --plugin-dir /path/to/generator-jhipster-plugin`.
 
 ### Other coding agents

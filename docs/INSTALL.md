@@ -55,6 +55,34 @@ agy plugin install https://github.com/avdev4j/generator-jhipster-plugin
 
 **Cursor**: `.cursor-plugin/plugin.json` and `hooks/cursor-hooks.json` are ready for Cursor's plugin marketplace. Until the plugin is listed there, use the installer.
 
+## Pin a release
+
+The commands above follow `main`, so every change merged there reaches you at the next update. To get only what has been released, pin a release tag (the list is on the [releases page](https://github.com/avdev4j/generator-jhipster-plugin/releases)); replace `v0.3.0` below with the one you want.
+
+**Claude Code**: add `#<tag>` to the marketplace.
+
+```
+/plugin marketplace add avdev4j/generator-jhipster-plugin#v0.3.0
+/plugin install jhipster@jhipster-plugins
+```
+
+**The installer through npx**: add `#<tag>` to the repository.
+
+```bash
+npx github:avdev4j/generator-jhipster-plugin#v0.3.0 --agent cursor --hooks
+```
+
+**From a clone**: check out the tag, then run the installer or point the agent at the folder.
+
+```bash
+git clone --branch v0.3.0 https://github.com/avdev4j/generator-jhipster-plugin
+node generator-jhipster-plugin/scripts/install.mjs --agent codex --hooks
+```
+
+For another agent's plugin command, check its documentation for a way to name a branch or tag; if it has none, install with the installer from a tag as above.
+
+To move to a newer release, run the same commands with the new tag. Read the release notes first: they list what changed in the skills and hooks.
+
 ## Installer
 
 From a clone:

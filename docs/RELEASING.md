@@ -17,6 +17,8 @@ Releases are Git tags. Agents install the plugin from the repository (marketplac
 
 The [Release workflow](../.github/workflows/release.yml) then checks that the tag matches every manifest, runs the static checks and unit tests, and creates the GitHub release with notes generated from the merged pull requests. A tag with a suffix, such as `v0.3.0-rc.1`, is published as a pre-release.
 
+Never move or delete a tag once it is pushed: users pin their installs to it ([Pin a release](INSTALL.md#pin-a-release)). To fix a release, publish a new patch version. The tag ruleset in [CI.md](CI.md#release-tags) enforces this.
+
 ## Pull request titles
 
 The release notes list pull request titles, so write them for users: say what changes for them, not how.
