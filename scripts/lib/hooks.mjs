@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ENTITY_DIR, YO_RC, describeProject, findProjectDir, listEntities } from './project.mjs';
-import { findGenerator } from './generator.mjs';
+import { findGenerator, parseFileActions, stripAnsi } from './generator.mjs';
 import { validateJdl } from './jdl.mjs';
 import { findSecrets } from './secrets.mjs';
 import { issueTicket, markHooksActive, saveState, takeState } from './state.mjs';
@@ -291,16 +291,76 @@ export function sanctionedConfigWrite(command) {
   return GENERATOR_RUN.test(command) || GIT_RESTORE.test(command);
 }
 
+/** The text a shell command printed, in whichever field the agent passes it. */
+export function inputOutput(input) {
+  const r = input.tool_response ?? input.tool_output;
+  const parts = [];
+  if (typeof r === 'string') parts.push(r);
+  else if (r && typeof r === 'object') for (const k of ['stdout', 'stderr', 'output']) if (typeof r[k] === 'string') parts.push(r[k]);
+  if (typeof input.output === 'string') parts.push(input.output);
+  return parts.join('\n');
+}
+
+/**
+ * The entities whose existing files a generator run overwrote (`force` lines in its output).
+ * A file belongs to the longest entity name its file name starts with, ignoring case and - or _.
+ */
+export function overwrittenEntities(output, entities) {
+  const names = [...entities].sort((a, b) => b.length - a.length).map(n => [n, n.toLowerCase()]);
+  const hit = new Set();
+  for (const { action, file } of parseFileActions(stripAnsi(output))) {
+    if (action !== 'force') continue;
+    const base = (file.split(/[\\/]/).pop() ?? '').toLowerCase().replace(/[-_]/g, '');
+    const match = names.find(([, lower]) => base.startsWith(lower));
+    if (match) hit.add(match[0]);
+  }
+  return [...hit].sort();
+}
+
+// Runs that regenerate several entities on purpose: the selective apply, an explicit full run.
+const INTENDED_REGENERATION = /jh\.mjs["']?\s+apply\b|\bJHIPSTER_AGENT_FULL=1\b|--json-only\b/;
+
+/**
+ * After a shell command: a run that overwrote the files of several entities, which the guard did
+ * not stop because it did not recognize the command (`J=jhipster; $J jdl`, `npx
+ * generator-jhipster@9.5.0 jdl`, a script...). The files are already written: tell the agent to
+ * check and restore custom code now, while git still has it.
+ */
+export function regenerationReport(input, before) {
+  const command = inputCommand(input) ?? '';
+  if (INTENDED_REGENERATION.test(command)) return undefined;
+  // Only entities that existed before the command: generating new ones overwrites no custom code.
+  const existing = Object.keys(before)
+    .filter(f => f.startsWith(`${ENTITY_DIR}/`) && f.endsWith('.json'))
+    .map(f => f.slice(ENTITY_DIR.length + 1, -'.json'.length));
+  const hit = overwrittenEntities(inputOutput(input), existing);
+  if (hit.length < 2) return undefined;
+  return [
+    `This command regenerated ${hit.length} entities with --force (${hit.join(', ')}), overwriting their files, custom code included. Stop and check with the user before going on:`,
+    "- run `git status` and `git diff` to see what was overwritten, and bring back the custom code with `git checkout -p -- <file>` or by editing;",
+    `- to change entities, use \`${helperCommand()} apply <file>.jdl\`, which regenerates only the entities that changed; prefix a command with JHIPSTER_AGENT_FULL=1 only when the user asked for a full regeneration.`,
+  ].join('\n');
+}
+
 /**
  * PostToolUse on shell commands: if a command that is not a generator, helper or git run changed
- * .yo-rc.json or .jhipster/, put the files back and tell the agent.
+ * .yo-rc.json or .jhipster/, put the files back and tell the agent. And if a command regenerated
+ * several entities without the selective apply, say so.
  */
 export function checkBash(input) {
   const projectDir = findProjectDir(inputCwd(input));
   if (!projectDir) return undefined;
   const before = takeState(projectDir, snapshotName(input));
+  if (!before) return undefined;
+  const config = checkConfigFiles(input, projectDir, before);
+  const regenerated = regenerationReport(input, before);
+  const block = [config?.block, regenerated].filter(Boolean).join('\n\n');
+  return block ? { block } : undefined;
+}
+
+function checkConfigFiles(input, projectDir, before) {
   const command = inputCommand(input);
-  if (!before || typeof command !== 'string') return undefined;
+  if (typeof command !== 'string') return undefined;
   if (process.env.JHIPSTER_AGENT_ALLOW_CONFIG_EDITS === '1' || sanctionedConfigWrite(command)) return undefined;
   const changed = changedConfigFiles(before, snapshotConfig(projectDir));
   if (!changed.length) return undefined;

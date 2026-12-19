@@ -92,3 +92,41 @@ test('the installer adds the after-hook for Codex and Cursor', async () => {
   const cursor = addHooks({}, { helper: 'node "/h/jh.mjs"', format: 'cursor' });
   assert.match(cursor.hooks.afterShellExecution[0].command, /check-bash --format cursor$/);
 });
+
+const forced = names => names.map(f => `    force ${f}`).join('\n');
+
+test('a run that overwrote several existing entities is reported, with what to do', () => {
+  fs.writeFileSync(path.join(project, '.jhipster', 'Category.json'), '{"name":"Category"}');
+  const output = forced(['src/main/java/a/domain/Product.java', 'src/main/webapp/app/entities/category/category.service.ts', 'pom.xml']);
+  const input = { cwd: project, tool_use_id: 'toolu_r', tool_input: { command: 'J=jhipster; $J jdl app.jdl' } };
+  guardBash(input);
+  const out = checkBash({ ...input, tool_response: { stdout: output, stderr: '' } });
+  assert.match(out.block, /regenerated 2 entities with --force \(Category, Product\)/);
+  assert.match(out.block, /git checkout -p/);
+});
+
+test('the selective apply, a full run on purpose and a single entity are not reported', () => {
+  fs.writeFileSync(path.join(project, '.jhipster', 'Category.json'), '{"name":"Category"}');
+  const output = forced(['src/Product.java', 'src/Category.java']);
+  for (const command of ['node "/p/jh.mjs" apply m.jdl', 'JHIPSTER_AGENT_FULL=1 jhipster jdl m.jdl', 'jhipster jdl m.jdl --json-only']) {
+    const input = { cwd: project, tool_use_id: 'toolu_s', tool_input: { command } };
+    guardBash(input);
+    assert.equal(checkBash({ ...input, tool_response: { stdout: output } }), undefined, command);
+  }
+  const input = { cwd: project, tool_use_id: 'toolu_t', tool_input: { command: 'jhipster entity Product' } };
+  guardBash(input);
+  assert.equal(checkBash({ ...input, tool_response: { stdout: forced(['src/Product.java', 'src/ProductResource.java']) } }), undefined);
+});
+
+test('entities created by the command are not counted as overwritten', () => {
+  const input = { cwd: project, tool_use_id: 'toolu_n', tool_input: { command: 'npx generator-jhipster@9.5.0 jdl more.jdl' } };
+  guardBash(input);
+  // Order and Invoice are new: only Product existed before the run.
+  assert.equal(checkBash({ ...input, tool_response: { stdout: forced(['src/Product.java', 'src/Order.java', 'src/Invoice.java']) } }), undefined);
+});
+
+test('overwrittenEntities picks the longest entity name and ignores created files', async () => {
+  const { overwrittenEntities } = await import('../../scripts/lib/hooks.mjs');
+  const output = `${forced(['src/ProductOrderResource.java', 'app/product-order/product-order.component.ts'])}\n    create src/Product.java`;
+  assert.deepEqual(overwrittenEntities(output, ['Product', 'ProductOrder']), ['ProductOrder']);
+});
