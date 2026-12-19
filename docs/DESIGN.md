@@ -54,6 +54,7 @@ skills/entities                   change the model of an existing application (+
 skills/deploy                     Docker Compose, Kubernetes and CI/CD files without prompts
 skills/upgrade                    jhipster upgrade with git, conflict resolution
 skills/blueprints                 create or regenerate an app with a blueprint, and work in one that has them
+skills/options                    add a language, change an application option on an existing app
 hooks/hooks.json                  SessionStart, PreToolUse (Edit|Write|MultiEdit, Bash), PostToolUse (*.jdl, Bash)
 scripts/jh.mjs                    helper CLI: context, validate, apply [--dry-run] [--allow-removals], export, files, remove <Entity> [--yes], hook <name>
 ```
