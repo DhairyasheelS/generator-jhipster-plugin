@@ -32,3 +32,31 @@ jobs:
           prerelease=""
           case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $prerelease --title "$GITHUB_REF_NAME"
+
+  # Publishes the same tag to npm, with a provenance statement that links the package to this
+  # workflow run. Off until the repository variable NPM_PUBLISH is set to true; see docs/RELEASING.md.
+  npm:
+    needs: release
+    if: vars.NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check that npm supports trusted publishing
+        run: |
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('::error::npm '+process.argv[1]+' is older than 11.5.1, which trusted publishing needs'); process.exit(1); }" "$(npm --version)"
+      - name: Publish to npm with provenance
+        env:
+          # Only for the first publish, before a trusted publisher can be set on npmjs.com; then
+          # delete the secret and npm uses the workflow's OIDC identity instead.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          tag="latest"
+          case "$GITHUB_REF_NAME" in *-*) tag="next" ;; esac
+          npm publish --provenance --access public --tag "$tag"
