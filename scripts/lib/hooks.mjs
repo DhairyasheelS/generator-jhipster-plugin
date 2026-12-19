@@ -135,8 +135,35 @@ const WRITE_VERB =
 const COPY_TO_PROTECTED =
   /(^|[\s;&|(])(copy-item|cpi|robocopy|xcopy|copy|cp|install|ln)\s.*[\s"'=/\\](?:\.yo-rc\.json|\.jhipster[\\/][^\s"']*)["']?(?:\s+-[^\s]+(?:\s+\S+)?)*\s*$/i;
 
+/**
+ * The command with its line continuations removed: a shell drops a backslash followed by a newline,
+ * except inside single quotes, so `rm -f \<newline> x` is one command.
+ */
+function joinContinuations(command) {
+  let out = '';
+  let quote;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (quote === "'") {
+      if (c === "'") quote = undefined;
+      out += c;
+    } else if (c === '\\') {
+      if (command[i + 1] === '\n') i++;
+      else if (command[i + 1] === '\r' && command[i + 2] === '\n') i += 2;
+      else if (i + 1 < command.length) out += c + command[++i];
+      else out += c;
+    } else {
+      if (c === quote) quote = undefined;
+      else if (!quote && (c === '"' || c === "'")) quote = c;
+      out += c;
+    }
+  }
+  return out;
+}
+
 /** The parts of a command between ;, &&, ||, &, | and newlines, ignoring quoted ones. */
-export function shellSegments(command) {
+export function shellSegments(text) {
+  const command = joinContinuations(text);
   const parts = [];
   let start = 0;
   let quote;

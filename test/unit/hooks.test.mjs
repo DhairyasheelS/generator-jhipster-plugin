@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { configWrite, destructiveHelperRun, formatOutput, guardBash, guardEdit, inputCommand, inputFiles, sessionStart } from '../../scripts/lib/hooks.mjs';
+import { configWrite, destructiveHelperRun, formatOutput, guardBash, guardEdit, inputCommand, inputFiles, sessionStart, shellSegments } from '../../scripts/lib/hooks.mjs';
 
 let project;
 let empty;
@@ -201,6 +201,25 @@ test('configWrite catches shell writes to generator-owned files and the escape v
   ]) {
     assert.equal(configWrite(command), undefined, command);
   }
+});
+
+test('a backslash-newline continues the command instead of splitting it', () => {
+  for (const command of ['rm -f \\\n .jhipster/Bar.json', 'rm -f \\\r\n .jhipster/Bar.json', 'cp /tmp/x.json \\\n  .yo-rc.json', 'rm \\\n -f \\\n .jhipster/Bar.json']) {
+    assert.ok(configWrite(command), JSON.stringify(command));
+    assert.ok(guardBash({ cwd: project, tool_input: { command } }).deny, JSON.stringify(command));
+  }
+  for (const command of ['node jh.mjs remove Foo \\\n--yes', 'node jh.mjs \\\n  remove Foo \\\n  --yes', 'node jh.mjs apply model.jdl \\\n --allow-removals']) {
+    assert.ok(destructiveHelperRun(command), JSON.stringify(command));
+    assert.ok(guardBash({ cwd: project, tool_input: { command } }).ask, JSON.stringify(command));
+  }
+  // A shell removes a backslash-newline outside single quotes. Inside them it is literal, and an
+  // escaped backslash does not continue the line. an escaped backslash does not continue the line.
+  assert.deepEqual(shellSegments("echo 'a\\\nb'"), ["echo 'a\\\nb'"]);
+  assert.deepEqual(shellSegments('echo a\\\\\nrm -f x'), ['echo a\\\\', 'rm -f x']);
+  assert.deepEqual(shellSegments('echo a \\\n b'), ['echo a  b']);
+  assert.deepEqual(shellSegments('echo "a \\\n b"; ls'), ['echo "a  b"', 'ls']);
+  assert.ok(configWrite('rm -f .jhipster/\\\nBar.json'));
+  assert.equal(destructiveHelperRun('node jh.mjs remove Foo \\\n--dry-run --yes'), undefined);
 });
 
 test('guardBash denies shell writes to .yo-rc.json, unless the user allowed config edits', () => {
