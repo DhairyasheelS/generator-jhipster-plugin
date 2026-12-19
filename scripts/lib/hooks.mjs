@@ -379,7 +379,9 @@ function destructiveHelperRunAt(command, depth) {
     if (NESTED_SHELLS.has(exe)) {
       for (let i = start + 1; i < tokens.length - 1; i++) {
         if (!NESTED_COMMAND_FLAG.test(tokens[i])) continue;
-        const nested = destructiveHelperRunAt(tokens[i + 1], depth + 1);
+        const script = tokens[i + 1] === '--' ? tokens[i + 2] : tokens[i + 1];
+        if (script === undefined) continue;
+        const nested = destructiveHelperRunAt(script, depth + 1);
         if (nested) return nested;
       }
     }
@@ -392,7 +394,8 @@ function destructiveHelperRunAt(command, depth) {
     const at = tokens.findIndex(t => baseName(t).toLowerCase() === 'jh.mjs');
     if (at === -1) continue;
     const subcommand = tokens[at + 1];
-    const rest = tokens.slice(at + 2);
+    // `--yes)` closes a subshell and `--yes>out.txt` redirects: the word is still `--yes`.
+    const rest = tokens.slice(at + 2).map(t => ungroup(t).replace(/[<>].*$/s, ''));
     if (subcommand === 'remove' && rest.includes('--yes') && !rest.includes('--dry-run')) {
       const entity = rest.find(t => !t.startsWith('--')) ?? 'the';
       return `Deletes the ${entity} entity: its generated files, and its entries in .yo-rc.json, master.xml and the cache configuration. Approve only if you asked for this removal and saw the list of files.`;
@@ -404,8 +407,28 @@ function destructiveHelperRunAt(command, depth) {
   return undefined;
 }
 
+// The previous, text-based check. It reads past quotes, so it is used only where the tokenizer
+// above can misread the command: a backslash escape or a `#` comment, which it does not handle.
+const legacySegments = command => command.split(/;|&&|\|\||\|/);
+
+function legacyDestructiveRun(command) {
+  for (const part of legacySegments(command)) {
+    const remove = /jh\.mjs["']?\s+remove\s+([A-Za-z0-9_]+)/.exec(part);
+    if (remove && /\s--yes\b/.test(part) && !/\s--dry-run\b/.test(part)) {
+      return `Deletes the ${remove[1]} entity: its generated files, and its entries in .yo-rc.json, master.xml and the cache configuration. Approve only if you asked for this removal and saw the list of files.`;
+    }
+    if (/jh\.mjs["']?\s+apply\b/.test(part) && /\s--allow-removals\b/.test(part) && !/\s--dry-run\b/.test(part)) {
+      return 'Applies a JDL that removes fields or relationships: their columns and data go too. Approve only if you asked for these removals.';
+    }
+  }
+  return undefined;
+}
+
 export function destructiveHelperRun(command) {
-  return destructiveHelperRunAt(command, 0);
+  const hit = destructiveHelperRunAt(command, 0);
+  if (hit || !/[\\#]/.test(command)) return hit;
+  // Fail toward asking: the helper refuses an unapproved removal, so a missed prompt blocks it.
+  return legacyDestructiveRun(command);
 }
 
 function segmentRunsJdl(part) {

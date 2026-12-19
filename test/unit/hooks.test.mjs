@@ -279,6 +279,39 @@ test('guardBash asks the user before the helper deletes an entity or model remov
   }
 });
 
+test('guardBash asks before remove --yes in subshells, redirections, nested shells and after escapes or comments', () => {
+  for (const command of [
+    '(cd app && node jh.mjs remove Foo --yes)',
+    '(node jh.mjs remove Foo --yes)',
+    '{ node jh.mjs remove Foo --yes; }',
+    'node jh.mjs remove Foo --yes>out.txt',
+    'node jh.mjs remove Foo --yes 2>&1>out.txt',
+    'node jh.mjs remove Foo --yes</dev/null',
+    "bash -c -- 'node jh.mjs remove Foo --yes'",
+    'sh -c -- "node jh.mjs remove Foo --yes"',
+    'sh -c "eval \\"node jh.mjs remove Foo --yes\\""',
+    "echo \\'; node jh.mjs remove Foo --yes",
+    'echo \\"; node jh.mjs remove Foo --yes',
+    "# don't skip the preview\nnode jh.mjs remove Foo --yes",
+    "echo done # it's fine\nnode jh.mjs remove Foo --yes",
+    '(node jh.mjs apply model.jdl --allow-removals)',
+    'node jh.mjs apply model.jdl --allow-removals>out.txt',
+  ]) {
+    assert.ok(destructiveHelperRun(command), JSON.stringify(command));
+    assert.ok(guardBash({ cwd: project, tool_input: { command } }).ask, JSON.stringify(command));
+  }
+  assert.match(destructiveHelperRun('(cd app && node jh.mjs remove Foo --yes)'), /Deletes the Foo entity/);
+  for (const command of [
+    '(cd app && node jh.mjs remove Foo --dry-run)',
+    '(node jh.mjs remove Foo --yes --dry-run)',
+    "bash -c -- 'node jh.mjs remove Foo'",
+    'node C:\\p\\scripts\\jh.mjs remove Foo --dry-run',
+    'node C:\\p\\scripts\\jh.mjs remove Foo',
+  ]) {
+    assert.equal(destructiveHelperRun(command), undefined, JSON.stringify(command));
+  }
+});
+
 test('formatOutput turns ask into each agent approval prompt', () => {
   const claude = formatOutput({ ask: 'Deletes Tag.' }, { event: 'PreToolUse' });
   assert.equal(claude.hookSpecificOutput.permissionDecision, 'ask');
