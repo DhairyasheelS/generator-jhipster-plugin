@@ -49,7 +49,7 @@ function findClosingBrace(text, open) {
       i = Math.max(i + 2, skipLineComment(text, i));
     } else if (c === '/' && text[i + 1] === '*') {
       i = skipBlockComment(text, i);
-    } else if (c === '"' || c === "'") {
+    } else if (c === '"') {
       i = skipQuoted(text, i);
     } else {
       if (c === '{') depth++;
@@ -74,7 +74,7 @@ function applicationConfigRanges(jdl) {
         i = Math.max(i + 2, skipLineComment(jdl, i));
       } else if (c === '/' && jdl[i + 1] === '*') {
         i = skipBlockComment(jdl, i);
-      } else if (c === '"' || c === "'") {
+      } else if (c === '"') {
         i = skipQuoted(jdl, i);
       } else if (/[A-Za-z_]/.test(c)) {
         const start = i++;
@@ -121,7 +121,7 @@ function skipBalanced(text, start, open, close) {
       i = Math.max(i + 2, skipLineComment(text, i));
     } else if (c === '/' && text[i + 1] === '*') {
       i = skipBlockComment(text, i);
-    } else if (c === '"' || c === "'") {
+    } else if (c === '"') {
       i = skipQuoted(text, i);
     } else {
       if (c === open) depth++;
@@ -134,12 +134,29 @@ function skipBalanced(text, start, open, close) {
 
 function configValueEnd(text, start) {
   const c = text[start];
-  if (c === '"' || c === "'") return skipQuoted(text, start);
+  if (c === '"') return skipQuoted(text, start);
+  if (c === "'") {
+    // JDL strings are double-quoted, so an apostrophe may be part of an unquoted value
+    // (`jhiPrefix don't`). A single-quoted value is taken whole when it closes on its line.
+    const lineEnd = text.indexOf('\n', start);
+    const close = text.indexOf("'", start + 1);
+    if (close !== -1 && (lineEnd === -1 || close < lineEnd)) return close + 1;
+  }
   if (c === '[') return skipBalanced(text, start, '[', ']');
   if (c === '{') return skipBalanced(text, start, '{', '}');
   let i = start;
   while (i < text.length && !/[\s,]/.test(text[i])) i++;
   return i;
+}
+
+/**
+ * A key with no value followed, on a later line, by a secret key: the secret key starts an entry
+ * of its own rather than being read as the first key's value, so its value is still found.
+ */
+function startsSecretKeyOnLaterLine(text, keyEnd, valueStart) {
+  if (!/[\r\n]/.test(text.slice(keyEnd, valueStart))) return false;
+  const word = /^[A-Za-z_][A-Za-z0-9_-]*/.exec(text.slice(valueStart));
+  return word !== null && SECRET_KEY.test(word[0]);
 }
 
 /** Parses `key value` entries of a config block with their source spans. */
@@ -156,10 +173,12 @@ function configEntries(text) {
     const keyStart = i++;
     while (i < text.length && /[A-Za-z0-9_-]/.test(text[i])) i++;
     const key = text.slice(keyStart, i);
-    let valueStart = i;
-    while (valueStart < text.length && (text[valueStart] === ' ' || text[valueStart] === '\t')) valueStart++;
-    if (valueStart >= text.length || text[valueStart] === '\n' || text[valueStart] === '\r' || text[valueStart] === ',') {
-      i = Math.max(valueStart, i);
+    const keyEnd = i;
+    // The value may follow comments or start on a later line (hand-written JDL).
+    const valueStart = skipTrivia(text, keyEnd);
+    if (valueStart >= text.length || text[valueStart] === ',' || startsSecretKeyOnLaterLine(text, keyEnd, valueStart)) {
+      entries.push({ key, start: keyStart, end: keyEnd });
+      i = valueStart;
       continue;
     }
     const valueEnd = configValueEnd(text, valueStart);
