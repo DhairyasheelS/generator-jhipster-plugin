@@ -128,7 +128,9 @@ export function runJhipster(generator, args, { cwd, timeoutMs = 15 * 60 * 1000 }
   const output = stripAnsi(`${res.stdout ?? ''}${res.stderr ?? ''}`);
   return {
     args,
-    code: res.status ?? (res.error ? 1 : 0),
+    // A run killed by a signal (Ctrl-C, a timeout) has no status: it failed, it did not succeed.
+    code: res.status ?? 1,
+    signal: res.signal ?? undefined,
     error: res.error?.message,
     output,
     files: parseFileActions(output),
