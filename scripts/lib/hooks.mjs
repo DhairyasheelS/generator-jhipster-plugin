@@ -68,11 +68,11 @@ export function sessionStart(input) {
     ...unexpectedValues(p),
     'This summary is enough to tell the user what the project is; for every option, run the helper with `context`.',
     ...(blueprints.length
-      ? [`Blueprints: ${blueprints.join(', ')}. They change the generated code and may add or change options: check \`jhipster describe\` and expect file names that differ from a plain JHipster app.`]
+      ? [`Blueprints: ${blueprints.join(', ')}. They change the generated code and may add or change options: check \`jhipster describe\` and expect file names that differ from a plain JHipster app; the blueprints skill has the details.`]
       : []),
     'JHipster skills are installed. For any change to entities, relationships, enums or options, use them rather than editing generated code by hand:',
     '- the entities skill to add, change or remove entities and relationships (export, edit, preview, apply only the changed entities; `remove` for an entity);',
-    '- the jdl skill to write or check JDL; the upgrade skill to move to a new JHipster version; the setup skill if the jhipster CLI is missing.',
+    '- the jdl skill to write or check JDL; the upgrade skill to move to a new JHipster version; the blueprints skill to use a blueprint; the setup skill if the jhipster CLI is missing.',
     `The skills' helper command is: ${helperCommand()}`,
     'Edit files with your file edit tool rather than `sed -i`, whose options differ between Linux and macOS.',
     'Before anything that deletes code, columns or data, show the user what goes and wait for their yes. Run builds, tests or extra migrations only when asked.',

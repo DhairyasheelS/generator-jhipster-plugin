@@ -15,6 +15,7 @@ The plugin uses your own `jhipster` CLI from the agent's shell. It adds no serve
 | `/jhipster:jdl` | Writes and fixes JDL, with a reference of fields, validations, relationships and options. |
 | `/jhipster:entities` | Changes the model of an existing app: export, edit, preview, then regenerate only the entities that changed. |
 | `/jhipster:deploy` | Generates Docker Compose, Kubernetes or CI/CD pipeline files, with the answers given up front instead of prompts. |
+| `/jhipster:blueprints` | Creates an app with a blueprint, adds one to an existing app, and works with the files a blueprint changes. |
 | `/jhipster:upgrade` | Upgrades to a newer JHipster with `jhipster upgrade` and git, and resolves conflicts with you. |
 
 The agent picks these skills on its own from your request; the slash commands are there when you want one explicitly.
