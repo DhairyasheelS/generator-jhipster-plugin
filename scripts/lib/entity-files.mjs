@@ -40,14 +40,14 @@ export function entityFiles(projectDir, entity) {
     'CriteriaTest',
     'Mapper',
     'MapperTest',
-    'Id',
     'SqlHelper',
     'RowMapper',
+    'GatlingTest',
   ]) {
     add(suffix);
   }
   // Domain files are named from persistClass (entityClass + entitySuffix).
-  for (const suffix of ['', 'Asserts', 'Test', 'TestSamples', 'Callback', 'Id']) add(`${entitySuffix}${suffix}`);
+  for (const suffix of ['', 'Asserts', 'Test', 'TestSamples', 'Callback']) add(`${entitySuffix}${suffix}`);
   // DTO files are named from entityClass + dtoSuffix.
   add(dtoSuffix);
   add(`${dtoSuffix}Test`);

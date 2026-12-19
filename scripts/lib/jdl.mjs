@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { listEntities, readYoRc } from './project.mjs';
+import { entityNames, readYoRc } from './project.mjs';
 import { stripAnsi } from './generator.mjs';
 
 /**
@@ -116,7 +116,7 @@ export async function validateJdl(content, { projectDir, generator } = {}) {
   }
   const config = projectDir ? readYoRc(projectDir) : undefined;
   const declared = new Set(declaredEntities(content));
-  const stubs = projectDir ? listEntities(projectDir).filter(n => !declared.has(n)) : [];
+  const stubs = projectDir ? entityNames(projectDir).filter(n => !declared.has(n)) : [];
   const hasApplication = topLevelBlocks(content).some(b => b.keyword === 'application');
   const text = stubs.length ? `${content}\n${stubs.map(n => `entity ${n}`).join('\n')}\n` : content;
 

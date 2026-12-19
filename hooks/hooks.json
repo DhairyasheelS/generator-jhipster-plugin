@@ -1,5 +1,5 @@
 {
-  "description": "JHipster agent plugin: project context at session start, guards on generator-owned files and full regenerations, JDL checks on write.",
+  "description": "JHipster agent plugin: project context at session start, guards on generator-owned files and full regenerations, JDL checks on write, and generator-owned files put back after a shell command changes them.",
   "hooks": {
     "SessionStart": [
       {
@@ -27,6 +27,12 @@
         "matcher": "Edit|Write|MultiEdit|apply_patch",
         "hooks": [
           { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/jh.mjs\" hook validate-jdl", "timeout": 30 }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/jh.mjs\" hook check-bash", "timeout": 10 }
         ]
       }
     ]

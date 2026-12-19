@@ -22,27 +22,56 @@ function fromRoot(root, source) {
   if (!pkg) return undefined;
   const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.jhipster;
   const jdlExport = pkg.exports?.['./jdl'];
-  return {
+  const jdlFile = typeof jdlExport === 'string' ? jdlExport : jdlExport?.default;
+  const found = {
     root,
     source,
     version: pkg.version,
     bin: bin ? path.join(root, bin) : undefined,
-    jdlEntry: jdlExport ? path.join(root, typeof jdlExport === 'string' ? jdlExport : jdlExport.default) : undefined,
+    jdlEntry: typeof jdlFile === 'string' ? path.join(root, jdlFile) : undefined,
   };
+  // A package whose entry points lead out of its own folder is not a generator install.
+  for (const key of ['bin', 'jdlEntry']) {
+    if (found[key] && !isInside(found[key], root)) return undefined;
+  }
+  return found;
+}
+
+const realpath = p => {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+
+/** Whether `child` is `parent` or inside it, comparing real paths (links resolved). */
+export function isInside(child, parent) {
+  const sameCase = s => (process.platform === 'win32' || process.platform === 'darwin' ? s.toLowerCase() : s);
+  const rel = path.relative(sameCase(realpath(parent)), sameCase(realpath(child)));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
 /**
  * Resolves generator-jhipster the way the global `jhipster` binary does: the project's own
  * node_modules first (JHipster apps list it in devDependencies), then the `jhipster` on PATH.
  * Set JHIPSTER_AGENT_GENERATOR to a generator-jhipster folder to force one.
+ *
+ * With `untrusted` (a list of folders, such as the session's working directory and the project),
+ * nothing inside those folders is used: no node_modules walk, no PATH entry, link or forced folder
+ * that resolves inside them. Hooks run without asking the user, so they must never load code from
+ * the workspace; a command the agent runs, which the user can refuse, may.
  */
-export function findGenerator(startDir = process.cwd(), env = process.env) {
+export function findGenerator(startDir = process.cwd(), env = process.env, { untrusted } = {}) {
+  const roots = (untrusted ?? []).filter(Boolean);
+  const trusted = found => (found && !roots.some(r => isInside(found.root, r)) ? found : undefined);
   if (env.JHIPSTER_AGENT_GENERATOR) {
-    const forced = fromRoot(path.resolve(env.JHIPSTER_AGENT_GENERATOR), 'env');
+    const forced = trusted(fromRoot(path.resolve(env.JHIPSTER_AGENT_GENERATOR), 'env'));
     if (forced) return forced;
   }
   let dir = path.resolve(startDir);
   for (;;) {
+    if (untrusted) break;
     const local = fromRoot(path.join(dir, 'node_modules', PKG), 'local');
     if (local) return local;
     const parent = path.dirname(dir);
@@ -51,6 +80,7 @@ export function findGenerator(startDir = process.cwd(), env = process.env) {
   }
   const names = process.platform === 'win32' ? ['jhipster.cmd', 'jhipster.ps1', 'jhipster'] : ['jhipster'];
   for (const p of (env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
+    if (roots.some(r => isInside(p, r))) continue;
     for (const name of names) {
       const candidate = path.join(p, name);
       if (!fs.existsSync(candidate)) continue;
@@ -64,7 +94,7 @@ export function findGenerator(startDir = process.cwd(), env = process.env) {
       const guesses = [path.dirname(real), path.join(p, 'node_modules', PKG)];
       for (let d of guesses) {
         for (;;) {
-          const found = fromRoot(d, 'global');
+          const found = trusted(fromRoot(d, 'global'));
           if (found) return found;
           const parent = path.dirname(d);
           if (parent === d) break;
@@ -98,7 +128,9 @@ export function runJhipster(generator, args, { cwd, timeoutMs = 15 * 60 * 1000 }
   const output = stripAnsi(`${res.stdout ?? ''}${res.stderr ?? ''}`);
   return {
     args,
-    code: res.status ?? (res.error ? 1 : 0),
+    // A run killed by a signal (Ctrl-C, a timeout) has no status: it failed, it did not succeed.
+    code: res.status ?? 1,
+    signal: res.signal ?? undefined,
     error: res.error?.message,
     output,
     files: parseFileActions(output),

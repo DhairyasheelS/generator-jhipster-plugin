@@ -1,9 +1,18 @@
 {
   "name": "generator-jhipster-plugin",
   "version": "0.3.0",
-  "private": true,
   "description": "Agent plugin for JHipster: skills, hooks and a small helper CLI around the jhipster generator.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/avdev4j/generator-jhipster-plugin.git"
+  },
+  "homepage": "https://github.com/avdev4j/generator-jhipster-plugin#readme",
+  "bugs": "https://github.com/avdev4j/generator-jhipster-plugin/issues",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "type": "module",
   "engines": {
     "node": ">=22"

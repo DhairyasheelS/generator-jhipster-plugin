@@ -1,0 +1,44 @@
+name: Bug report
+description: A skill, hook or helper command that does the wrong thing.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: For a security problem, don't open an issue. Report it privately on the Security tab.
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and version
+      placeholder: Claude Code 2.x, Codex, Cursor...
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Plugin, generator-jhipster and Node versions
+      description: The output of `node scripts/jh.mjs context` gives the last two.
+      placeholder: plugin 0.3.0, generator-jhipster 9.5.0, Node 22
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How the plugin is installed
+      options:
+        - Plugin (marketplace)
+        - Installer (npx or a clone)
+        - Local checkout (--plugin-dir)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: The command or request, what the agent or the hook did, and what it should have done. Paste hook output or the helper's output if you have it.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: A small JDL or project setup helps most.

@@ -10,7 +10,7 @@
 //   jh.mjs files <Entity> [--json]           list the files generated for an entity
 //   jh.mjs remove <Entity> [--yes] [--json]  preview removing an entity; --yes (after the user
 //                                            agreed) deletes its files and shared references
-//   jh.mjs hook <session-start|guard-edit|guard-bash|validate-jdl> [--format claude|cursor]
+//   jh.mjs hook <session-start|guard-edit|guard-bash|check-bash|validate-jdl> [--format claude|cursor]
 //                                            hook entry point (reads the hook input on stdin)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,7 +21,8 @@ import { applyJdl } from './lib/apply.mjs';
 import { exportJdl } from './lib/secrets.mjs';
 import { entityFiles } from './lib/entity-files.mjs';
 import { removeEntity } from './lib/remove.mjs';
-import { HOOKS, formatOutput } from './lib/hooks.mjs';
+import { HOOKS, formatOutput, unexpectedValues } from './lib/hooks.mjs';
+import { hooksActive, takeTicket } from './lib/state.mjs';
 
 const MIN_NODE = 22;
 
@@ -76,6 +77,7 @@ function context(dirArg, json) {
       }
       lines.push(`Config: ${Object.entries(project.config).map(([k, v]) => `${k}=${Array.isArray(v) ? `[${v.join(',')}]` : v}`).join(', ')}`);
       lines.push(`Entities (${project.entities.length}): ${project.entities.join(', ') || 'none'}`);
+      lines.push(...unexpectedValues(project));
     } else {
       lines.push(`No .yo-rc.json in ${start} or above: not inside a JHipster project.`);
     }
@@ -110,6 +112,10 @@ function apply(file, { dryRun, allowRemovals, json }) {
   const projectDir = findProjectDir(path.dirname(full));
   if (!projectDir) {
     process.stderr.write(`No .yo-rc.json above ${full}. To create an application, run \`jhipster jdl <file>\` in an empty folder (see the jhipster:new-app skill).\n`);
+    return 1;
+  }
+  if (allowRemovals && !dryRun && !approved(projectDir, { action: 'allow-removals', target: '*' })) {
+    process.stderr.write(unapproved(`apply ${file} --allow-removals`, 'Without removals to make, run it without --allow-removals.'));
     return 1;
   }
   const generator = findGenerator(projectDir);
@@ -196,6 +202,10 @@ function remove(entity, { dryRun, json }) {
     process.stderr.write('Not inside a JHipster project.\n');
     return 1;
   }
+  if (!dryRun && !approved(projectDir, { action: 'remove', target: entity })) {
+    process.stderr.write(unapproved(`remove ${entity} --yes`));
+    return 1;
+  }
   const result = removeEntity(projectDir, entity, { dryRun });
   if (result.ok && dryRun) result.needsConfirmation = CONFIRM_REMOVE(entity);
   if (json) {
@@ -219,9 +229,22 @@ function remove(entity, { dryRun, json }) {
   return 0;
 }
 
+/**
+ * Whether a destructive run may go ahead. Where the plugin's hooks run, the shell guard asks the
+ * user to approve these commands and leaves a one-time ticket: no ticket means the guard did not
+ * recognize the command, so the user was never asked. Where no hooks run, the flags and the
+ * skills' stops are the safeguard, as before.
+ */
+function approved(projectDir, ticket) {
+  return !hooksActive(projectDir) || takeTicket(projectDir, ticket);
+}
+
+const unapproved = (command, extra = '') =>
+  `REFUSED, nothing was changed: the user did not approve this run. The plugin's hooks are active in this project and ask the user before \`${command}\`, but they did not see this command. Run it as a plain command, \`node "${path.resolve(process.argv[1])}" ${command}\`, not through a variable, an alias, eval or a script, so the user is asked.${extra ? ` ${extra}` : ''}\n`;
+
 async function hook(name, format) {
   const spec = HOOKS[name];
-  if (!spec) return usage('hook <session-start|guard-edit|guard-bash|validate-jdl> [--format claude|cursor]');
+  if (!spec) return usage('hook <session-start|guard-edit|guard-bash|check-bash|validate-jdl> [--format claude|cursor]');
   let input = {};
   try {
     input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');

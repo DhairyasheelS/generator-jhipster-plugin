@@ -54,7 +54,7 @@ test('entityFiles finds an entity files by the names JHipster gives them, not a 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('entityFiles finds DTO, criteria, id, callback, reactive helper and mapper files', () => {
+test('entityFiles finds DTO, criteria, callback, reactive helper, mapper and Gatling files without FooId', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jh-files-'));
   const files = [
     '.jhipster/Order.json',
@@ -72,6 +72,7 @@ test('entityFiles finds DTO, criteria, id, callback, reactive helper and mapper 
     'src/test/java/x/service/criteria/OrderCriteriaTest.java',
     'src/test/java/x/service/dto/OrderDTOTest.java',
     'src/test/java/x/service/mapper/OrderMapperTest.java',
+    'src/test/java/gatling/simulations/OrderGatlingTest.java',
   ];
   for (const f of files) {
     fs.mkdirSync(path.join(dir, path.dirname(f)), { recursive: true });
@@ -79,7 +80,7 @@ test('entityFiles finds DTO, criteria, id, callback, reactive helper and mapper 
   }
   assert.deepEqual(
     entityFiles(dir, 'Order'),
-    files.filter(f => f !== 'src/main/java/x/domain/OrderHelper.java').sort(),
+    files.filter(f => f !== 'src/main/java/x/domain/OrderHelper.java' && f !== 'src/main/java/x/domain/OrderId.java').sort(),
   );
   fs.rmSync(dir, { recursive: true, force: true });
 });

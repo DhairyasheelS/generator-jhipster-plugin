@@ -15,6 +15,8 @@ The plugin uses your own `jhipster` CLI from the agent's shell. It adds no serve
 | `/jhipster:jdl` | Writes and fixes JDL, with a reference of fields, validations, relationships and options. |
 | `/jhipster:entities` | Changes the model of an existing app: export, edit, preview, then regenerate only the entities that changed. |
 | `/jhipster:deploy` | Generates Docker Compose, Kubernetes or CI/CD pipeline files, with the answers given up front instead of prompts. |
+| `/jhipster:blueprints` | Creates an app with a blueprint, adds one to an existing app, and works with the files a blueprint changes. |
+| `/jhipster:options` | Adds a language, or changes an application option on an existing app, with a review of what the regeneration overwrote. |
 | `/jhipster:upgrade` | Upgrades to a newer JHipster with `jhipster upgrade` and git, and resolves conflicts with you. |
 
 The agent picks these skills on its own from your request; the slash commands are there when you want one explicitly.
@@ -22,9 +24,12 @@ The agent picks these skills on its own from your request; the slash commands ar
 Hooks, active in every session:
 
 - **Session start**: in a JHipster project, tells the agent the app's stack, version and entities, and which skill to use. Silent elsewhere.
-- **Protected files**: hand edits of `.jhipster/*.json` and an existing application `.yo-rc.json` are refused, with the JDL route to take instead. Creating a new `.yo-rc.json`, or editing the one of a Docker Compose or Kubernetes deployment folder, is allowed: that is how the generator runs without prompts. Set `JHIPSTER_AGENT_ALLOW_CONFIG_EDITS=1` to allow them.
-- **No accidental full regeneration**: `jhipster jdl` on a project that has entities is refused, because it would overwrite every entity in the file; the agent is pointed to the selective apply. Prefix a command with `JHIPSTER_AGENT_FULL=1` to run it anyway.
-- **JDL check on write**: every `.jdl` file the agent writes is checked with the generator's own parser, and errors go straight back to the agent.
+- **Protected files**: hand edits of `.jhipster/*.json` and an existing application `.yo-rc.json` are refused, with the JDL route to take instead. Creating a new `.yo-rc.json`, or editing the one of a Docker Compose or Kubernetes deployment folder, is allowed: that is how the generator runs without prompts. Set `JHIPSTER_AGENT_ALLOW_CONFIG_EDITS=1` to allow them. Shell commands are covered twice: known write commands are refused up front, and any other command that changes these files without running the generator (a script, `dd`, `git apply`...) has them put back right after it runs.
+- **No accidental full regeneration**: `jhipster jdl` on a project that has entities is refused, because it would overwrite every entity in the file; the agent is pointed to the selective apply. Prefix a command with `JHIPSTER_AGENT_FULL=1` to run it anyway. If a run the guard did not recognize still regenerates several existing entities, the agent is told right after it, and asked to check `git diff` with you before going on.
+- **You approve deletions**: removing an entity (`remove <Entity> --yes`) or applying a JDL that drops fields (`apply --allow-removals`) asks for your approval first. While the hooks run, the helper refuses these commands unless the hook saw them and asked you, so a command written in an unusual way fails instead of skipping the question.
+- **JDL check on write**: every `.jdl` file the agent writes is checked with the generator's own parser, and errors go straight back to the agent. The hook only uses a generator installed outside the project (a global `generator-jhipster`), never code from the project's `node_modules`; with a project-local generator only, it asks the agent to run the check as a command instead.
+
+The hooks catch an agent's mistakes; they are not a sandbox against an agent or a repository that sets out to get around them. See the [threat model](docs/DESIGN.md#threat-model).
 
 ## Install
 
@@ -36,6 +41,8 @@ In Claude Code:
 /plugin marketplace add avdev4j/generator-jhipster-plugin
 /plugin install jhipster@jhipster-plugins
 ```
+
+These commands follow `main`. To install a released version only, add the tag: `/plugin marketplace add avdev4j/generator-jhipster-plugin#v0.3.0` (other agents: [Pin a release](docs/INSTALL.md#pin-a-release)).
 
 To try a local checkout: `claude --plugin-dir /path/to/generator-jhipster-plugin`.
 
@@ -74,7 +81,7 @@ Add `--json` for machine-readable output.
 
 ## How it works
 
-See [docs/DESIGN.md](docs/DESIGN.md) for the choices behind the plugin and the generator changes that would let it drop its workarounds. Contributors and coding agents: see [AGENTS.md](AGENTS.md).
+See [docs/DESIGN.md](docs/DESIGN.md) for the choices behind the plugin and the generator changes that would let it drop its workarounds. Contributors and coding agents: see [AGENTS.md](AGENTS.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 

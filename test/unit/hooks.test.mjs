@@ -7,7 +7,10 @@ import { configWrite, destructiveHelperRun, formatOutput, guardBash, guardEdit, 
 
 let project;
 let empty;
+let state;
 before(() => {
+  state = fs.mkdtempSync(path.join(os.tmpdir(), 'jh-hooks-state-'));
+  process.env.JHIPSTER_AGENT_STATE_DIR = state;
   project = fs.mkdtempSync(path.join(os.tmpdir(), 'jh-hooks-'));
   fs.writeFileSync(
     path.join(project, '.yo-rc.json'),
@@ -19,6 +22,8 @@ before(() => {
   empty = fs.mkdtempSync(path.join(os.tmpdir(), 'jh-hooks-empty-'));
 });
 after(() => {
+  delete process.env.JHIPSTER_AGENT_STATE_DIR;
+  fs.rmSync(state, { recursive: true, force: true });
   fs.rmSync(project, { recursive: true, force: true });
   fs.rmSync(empty, { recursive: true, force: true });
 });
@@ -223,6 +228,16 @@ test('guardBash asks the user before the helper deletes an entity or model remov
     'bash -c "cd . && node jh.mjs remove Product --yes"',
     'cmd /c "node jh.mjs remove Product --yes"',
     'pwsh -NoProfile -Command "node jh.mjs remove Product --yes"',
+    'eval "node /p/scripts/jh.mjs remove Product --yes"',
+    "eval 'node /p/scripts/jh.mjs remove Product --yes'",
+    'eval -- "node jh.mjs apply model.jdl --allow-removals"',
+    'echo $(node /p/scripts/jh.mjs remove Product --yes)',
+    'echo "$(node /p/scripts/jh.mjs remove Product --yes)"',
+    'echo $(node jh.mjs apply model.jdl --allow-removals)',
+    'echo `node /p/scripts/jh.mjs remove Product --yes`',
+    'echo "`node /p/scripts/jh.mjs remove Product --yes`"',
+    'echo $(echo $(node jh.mjs remove Product --yes))',
+    'bash -c \'echo $(node jh.mjs remove Product --yes)\'',
   ]) {
     assert.ok(destructiveHelperRun(command), command);
     assert.ok(guardBash({ cwd: project, tool_input: { command } }).ask, command);
@@ -235,6 +250,11 @@ test('guardBash asks the user before the helper deletes an entity or model remov
     'node jh.mjs apply model.jdl --dry-run',
     "bash -c 'node jh.mjs remove Category'",
     'grep -c "node jh.mjs remove Category --yes" notes.txt',
+    "echo 'node jh.mjs remove Category --yes'",
+    'echo "node jh.mjs remove Category --yes"',
+    'echo $(grep -c "node jh.mjs remove Category --yes" notes.txt)',
+    'echo $(node jh.mjs remove Category --dry-run)',
+    "echo '$(node jh.mjs remove Category --yes)'",
   ]) {
     assert.equal(destructiveHelperRun(command), undefined, command);
   }

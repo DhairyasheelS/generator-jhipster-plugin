@@ -4,7 +4,7 @@
 // for the agent to edit, because their layout differs between client frameworks and versions.
 import fs from 'node:fs';
 import path from 'node:path';
-import { ENTITY_DIR, YO_RC, listEntities } from './project.mjs';
+import { ENTITY_DIR, YO_RC, entityNames, listEntities } from './project.mjs';
 import { SKIPPED_DIRS } from './apply.mjs';
 import { camel, entityFiles, kebab } from './entity-files.mjs';
 
@@ -70,7 +70,7 @@ function leftovers(projectDir, entity, skip) {
  */
 export function removeEntity(projectDir, entity, { dryRun = false } = {}) {
   if (!listEntities(projectDir).includes(entity)) {
-    return { ok: false, error: `No entity ${entity} in ${path.join(projectDir, ENTITY_DIR)}. Entities: ${listEntities(projectDir).join(', ') || 'none'}.` };
+    return { ok: false, error: `No entity ${entity} in ${path.join(projectDir, ENTITY_DIR)}. Entities: ${entityNames(projectDir).join(', ') || 'none'}.` };
   }
   const referencedBy = referencingEntities(projectDir, entity);
   if (referencedBy.length) {

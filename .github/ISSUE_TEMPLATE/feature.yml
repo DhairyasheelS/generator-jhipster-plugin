@@ -1,0 +1,16 @@
+name: Feature request
+description: A skill, hook or helper command that would help agents work with JHipster.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What the agent should be able to do
+      description: The task, and where the agent goes wrong or gets stuck today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea for the change
+      description: Optional. If the generator could do it itself, say so; the plugin prefers moving work upstream.

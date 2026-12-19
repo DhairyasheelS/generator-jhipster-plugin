@@ -21,13 +21,41 @@ import { describeDiff, entityDiff, removals } from './model-diff.mjs';
 /** Folders never copied to a preview and never hashed: dependencies, VCS and build output. */
 export const SKIPPED_DIRS = new Set(['node_modules', '.git', 'target', 'build', '.gradle', '.angular', '.idea', '.vscode']);
 
+/**
+ * While an apply runs, the model as it was before is kept in this file in the project. A run that
+ * is killed (Ctrl-C, a closed terminal, the agent's timeout) leaves it, and the next apply puts the
+ * model back from it before starting.
+ */
+export const JOURNAL = '.jhipster-agent-restore.json';
+
+/** Puts back .yo-rc.json and .jhipster/ from an interrupted apply's journal. Returns a note, or undefined. */
+export function recoverInterruptedApply(dir) {
+  const file = path.join(dir, JOURNAL);
+  if (!fs.existsSync(file)) return undefined;
+  const journal = JSON.parse(fs.readFileSync(file, 'utf8'));
+  restoreEntityFiles(dir, new Map(Object.entries(journal.entities ?? {})));
+  if (typeof journal.yoRc === 'string') fs.writeFileSync(path.join(dir, '.yo-rc.json'), journal.yoRc);
+  fs.rmSync(file, { force: true });
+  return 'A previous apply was interrupted: .jhipster/ and .yo-rc.json were put back as they were before it, then this JDL was applied. Check `git status` for files the interrupted run had already regenerated.';
+}
+
 export function applyJdl({ projectDir, generator, content, dryRun = false, allowRemovals = false }) {
-  if (!dryRun) return applyIn(projectDir, { generator, content, allowRemovals });
+  if (!dryRun) {
+    const recovered = recoverInterruptedApply(projectDir);
+    const result = applyIn(projectDir, { generator, content, allowRemovals, journal: true });
+    if (recovered) result.notes.unshift(recovered);
+    return result;
+  }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jhipster-agent-preview-'));
   try {
-    copyProject(projectDir, tmp);
+    const skippedLinks = copyProject(projectDir, tmp);
+    // A preview starts from the model as it was before an interrupted apply, as a real apply would.
+    recoverInterruptedApply(tmp);
     const before = hashTree(tmp);
     const result = applyIn(tmp, { generator, content, allowRemovals: true, dryRun: true });
+    if (skippedLinks.length) {
+      result.notes.push(`Left out of the preview copy: ${skippedLinks.length} symbolic link(s) pointing outside the project (${skippedLinks.slice(0, 5).join(', ')}${skippedLinks.length > 5 ? ', ...' : ''}).`);
+    }
     const after = hashTree(tmp);
     result.changes = diffTrees(before, after);
     result.dryRun = true;
@@ -37,7 +65,7 @@ export function applyJdl({ projectDir, generator, content, dryRun = false, allow
   }
 }
 
-function applyIn(dir, { generator, content, allowRemovals, dryRun = false }) {
+function applyIn(dir, { generator, content, allowRemovals, dryRun = false, journal = false }) {
   const notes = [];
   const config = readYoRc(dir) ?? {};
   const { jdl, removed } = stripAppAndDeployment(content);
@@ -63,6 +91,8 @@ function applyIn(dir, { generator, content, allowRemovals, dryRun = false }) {
     if (yoRcBefore !== undefined) fs.writeFileSync(yoRcFile, yoRcBefore);
   };
   fs.writeFileSync(file, jdl);
+  const journalFile = path.join(dir, JOURNAL);
+  if (journal) fs.writeFileSync(journalFile, JSON.stringify({ yoRc: yoRcBefore, entities: Object.fromEntries(before) }));
   const runs = [];
   try {
     // Step 1, also for incremental changelogs: write the new model, to see what it changes.
@@ -117,6 +147,8 @@ function applyIn(dir, { generator, content, allowRemovals, dryRun = false }) {
     return finish({ ok: entitiesRun.code === 0, runs, notes, changedEntities, modelChanges, removed });
   } finally {
     fs.rmSync(file, { force: true });
+    // Reached when the run ends on its own, failed or not; a killed process leaves the journal.
+    if (journal) fs.rmSync(journalFile, { force: true });
   }
 }
 
@@ -172,13 +204,43 @@ function restoreEntityFiles(dir, before) {
   for (const [name, text] of before) fs.writeFileSync(path.join(entityDir, `${name}.json`), text);
 }
 
-/** Copies a project for a preview: no dependencies or build output, symlinks resolved so writes can't escape. */
+/**
+ * Copies a project for a preview: no dependencies or build output, and symlinks resolved so writes
+ * can't escape. A link that points outside the project (a shared .env, a secrets folder) is left
+ * out: the preview has no use for it and it should not be copied to a temp folder. Returns the
+ * links left out, relative to the project.
+ */
 export function copyProject(from, to) {
+  const root = fs.realpathSync(from);
+  const skipped = [];
   fs.cpSync(from, to, {
     recursive: true,
     dereference: true,
-    filter: src => !SKIPPED_DIRS.has(path.basename(src)),
+    filter: src => {
+      if (SKIPPED_DIRS.has(path.basename(src))) return false;
+      let stat;
+      try {
+        stat = fs.lstatSync(src);
+      } catch {
+        return false;
+      }
+      if (!stat.isSymbolicLink()) return true;
+      let target;
+      try {
+        target = fs.realpathSync(src);
+      } catch {
+        skipped.push(path.relative(from, src));
+        return false; // a broken link
+      }
+      const rel = path.relative(root, target);
+      if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+        skipped.push(path.relative(from, src).split(path.sep).join('/'));
+        return false;
+      }
+      return true;
+    },
   });
+  return skipped;
 }
 
 export function hashTree(root) {
