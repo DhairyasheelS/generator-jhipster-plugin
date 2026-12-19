@@ -126,24 +126,205 @@ export function guardEdit(input) {
 const ESCAPE_HINT =
   'If a hand edit is really needed, ask the user to set JHIPSTER_AGENT_ALLOW_CONFIG_EDITS=1 in the environment they start the agent from. Never set it yourself.';
 
-// Generator-owned paths, as they appear in a shell command.
-const PROTECTED_PATH = /(^|[\s"'=/])(\.yo-rc\.json|\.jhipster\/[^\s"';&|]*)/;
-const REDIRECT_TO_PROTECTED = /(>{1,2}|\btee\s+(-a\s+)?)\s*["']?[^\s;&|"']*(\.yo-rc\.json|\.jhipster\/)/;
-const WRITE_VERB = /(^|[\s;&|(])(sed\s+(-[^\s]*\s+)*(-i|--in-place)|perl\s+(-[^\s]*\s+)*-[a-z]*i|mv|rm|truncate)\b|writeFile|\.write\(|open\([^)]*['"][wa]['"]/;
-// cp, install and ln write their last argument only: copying a protected file elsewhere is a read.
-const COPY_TO_PROTECTED = /(^|[\s;&|(])(cp|install|ln)\s.*[\s"'/](\.yo-rc\.json|\.jhipster\/[^\s"']*)["']?\s*$/;
+// Generator-owned paths, as they appear in a shell command (POSIX or PowerShell).
+const PROTECTED_PATH = /(^|[\s"'=/\\])(?:\.yo-rc\.json|\.jhipster[\\/][^\s"';&|]*)/i;
+const REDIRECT_TO_PROTECTED = /(>{1,2}|\btee\s+(-a\s+)?)\s*["']?[^\s;&|"']*(?:\.yo-rc\.json|\.jhipster[\\/])/i;
+const WRITE_VERB =
+  /(^|[\s;&|(])(sed\s+(-[^\s]*\s+)*(-i|--in-place)|perl\s+(-[^\s]*\s+)*-[a-z]*i|mv|rm|truncate|set-content|add-content|out-file|clear-content|remove-item|move-item|rename-item|new-item|set-item|clear-item|tee-object|del|erase|sc|ac|ni|ri|mi)\b|writeFile|writeAllText|writeAllLines|writeAllBytes|appendAllText|appendAllLines|\.write\(|open\([^)]*['"][wa]['"]/i;
+// cp, install, ln and Copy-Item write their last argument only: copying a protected file elsewhere is a read.
+const COPY_TO_PROTECTED =
+  /(^|[\s;&|(])(copy-item|cpi|robocopy|xcopy|copy|cp|install|ln)\s.*[\s"'=/\\](?:\.yo-rc\.json|\.jhipster[\\/][^\s"']*)["']?(?:\s+-[^\s]+(?:\s+\S+)?)*\s*$/i;
 
-/** The parts of a command between ;, &&, || and |. */
-const segments = command => command.split(/;|&&|\|\||\|/);
+/** The parts of a command between ;, &&, ||, &, | and newlines, ignoring quoted ones. */
+export function shellSegments(command) {
+  const parts = [];
+  let start = 0;
+  let quote;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (quote) {
+      if (c === quote) quote = undefined;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === ';' || c === '\n') {
+      parts.push(command.slice(start, i));
+      start = i + 1;
+    } else if (c === '|') {
+      parts.push(command.slice(start, i));
+      if (command[i + 1] === '|') i++;
+      start = i + 1;
+    } else if (c === '&') {
+      // Keep redirection operators such as 2>&1 and &> together.
+      if (command[i - 1] === '>' || command[i - 1] === '<' || command[i + 1] === '>') continue;
+      parts.push(command.slice(start, i));
+      if (command[i + 1] === '&') i++;
+      start = i + 1;
+    }
+  }
+  parts.push(command.slice(start));
+  return parts.map(p => p.trim()).filter(Boolean);
+}
+
+/** Splits one shell segment into words, removing quotes but keeping path backslashes. */
+export function shellTokens(segment) {
+  const tokens = [];
+  let word = '';
+  let quoted = false;
+  let quote;
+  for (const c of segment) {
+    if (quote) {
+      if (c === quote) quote = undefined;
+      else word += c;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      quoted = true;
+    } else if (/\s/.test(c)) {
+      if (word || quoted) tokens.push(word);
+      word = '';
+      quoted = false;
+    } else {
+      word += c;
+    }
+  }
+  if (word || quoted) tokens.push(word);
+  return tokens;
+}
+
+/**
+ * The commands run by `$()` and backtick substitutions in a shell command. Single-quoted text
+ * does not expand; double quotes do. Each returned command is parsed recursively.
+ */
+export function commandSubstitutions(command) {
+  const out = [];
+  const readBacktick = start => {
+    let value = '';
+    let i = start + 1;
+    for (; i < command.length; i++) {
+      if (command[i] === '\\' && i + 1 < command.length) value += command[++i];
+      else if (command[i] === '`') {
+        out.push(value);
+        return i + 1;
+      } else value += command[i];
+    }
+    return i;
+  };
+  const readDollarParen = start => {
+    let value = '';
+    let depth = 1;
+    let quote;
+    let backtick = false;
+    let i = start + 2;
+    for (; i < command.length; i++) {
+      const c = command[i];
+      if (c === '\\' && i + 1 < command.length) {
+        value += c + command[++i];
+      } else if (backtick) {
+        if (c === '`') backtick = false;
+        value += c;
+      } else if (quote) {
+        if (c === quote) quote = undefined;
+        value += c;
+      } else if (c === '`') {
+        backtick = true;
+        value += c;
+      } else if (c === '"' || c === "'") {
+        quote = c;
+        value += c;
+      } else if (c === '(') {
+        depth++;
+        value += c;
+      } else if (c === ')') {
+        depth--;
+        if (depth === 0) {
+          out.push(value);
+          return i + 1;
+        }
+        value += c;
+      } else value += c;
+    }
+    return i;
+  };
+
+  let quote;
+  for (let i = 0; i < command.length; ) {
+    const c = command[i];
+    if (quote === "'") {
+      if (c === "'") quote = undefined;
+      i++;
+      continue;
+    }
+    if (c === '\\' && i + 1 < command.length) {
+      i += 2;
+      continue;
+    }
+    if (c === '`') {
+      i = readBacktick(i);
+      continue;
+    }
+    if (c === '$' && command[i + 1] === '(' && command[i + 2] !== '(') {
+      i = readDollarParen(i);
+      continue;
+    }
+    if (quote === '"') {
+      if (c === '"') quote = undefined;
+      i++;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    i++;
+  }
+  return out;
+}
+
+const baseName = token => token.split(/[\\/]/).pop() ?? token;
+const ungroup = token => (token ?? '').replace(/^[({!]+/, '').replace(/[)}]+$/, '');
+const executableName = token => ungroup(baseName(token ?? '')).replace(/\.(?:cmd|exe|bat|ps1)$/i, '').toLowerCase();
+
+// Wrappers that run the rest of the segment as a command, and their options that take a value.
+const SHELL_WRAPPERS = new Set(['builtin', 'command', 'env', 'exec', 'ionice', 'nice', 'nohup', 'stdbuf', 'sudo', 'time', 'timeout']);
+const WRAPPER_VALUE_OPTIONS = {
+  env: new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string']),
+  sudo: new Set(['-u', '--user', '-g', '--group', '-p', '--prompt', '-C', '--close-from', '-h', '--host', '-r', '--role', '-t', '--type', '-U', '--other-user', '-T', '--command-timeout']),
+  timeout: new Set(['-s', '--signal', '-k', '--kill-after']),
+  nice: new Set(['-n', '--adjustment']),
+  ionice: new Set(['-c', '--class', '-n', '--classdata', '-p', '--pid', '-P', '--pgid', '-u', '--uid']),
+  stdbuf: new Set(['-i', '--input', '-o', '--output', '-e', '--error']),
+  exec: new Set(['-a']),
+};
+
+function skipWrapperOptions(name, tokens, i) {
+  const valueOptions = WRAPPER_VALUE_OPTIONS[name] ?? new Set();
+  while (i < tokens.length && tokens[i].startsWith('-') && tokens[i] !== '-') {
+    const option = tokens[i++];
+    if (option === '--') break;
+    if (valueOptions.has(option) && i < tokens.length) i++;
+  }
+  return i;
+}
+
+/** Index of the executable in a segment, skipping shell wrappers and leading variable assignments. */
+function commandIndex(tokens) {
+  let i = 0;
+  for (;;) {
+    while (i < tokens.length && /^[({!)}]+$/.test(tokens[i])) i++;
+    while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++;
+    const exe = executableName(tokens[i]);
+    if (!SHELL_WRAPPERS.has(exe)) return i;
+    i = skipWrapperOptions(exe, tokens, i + 1);
+    if (exe === 'timeout' && i < tokens.length && !tokens[i].startsWith('-')) i++;
+  }
+}
 
 /**
  * A shell command that writes .yo-rc.json or .jhipster/*.json, or sets the plugin's escape
- * variable itself. Reads (cat, jq, grep) and git restores are fine.
+ * variable itself. Reads (cat, jq, grep, Get-Content) and git restores are fine.
  */
 export function configWrite(command) {
   if (/\bJHIPSTER_AGENT_ALLOW_CONFIG_EDITS\s*=/.test(command)) return 'sets JHIPSTER_AGENT_ALLOW_CONFIG_EDITS itself';
   if (REDIRECT_TO_PROTECTED.test(command)) return 'redirects output into a generator-owned file';
-  for (const part of segments(command)) {
+  for (const part of shellSegments(command)) {
     if (!PROTECTED_PATH.test(part)) continue;
     if (/^\s*git\s+(checkout|restore|diff|show|log|status|add)\b/.test(part)) continue;
     if (WRITE_VERB.test(part) || COPY_TO_PROTECTED.test(part)) return 'writes a generator-owned file from the shell';
@@ -155,17 +336,85 @@ export function configWrite(command) {
  * The helper's two commands that delete model or code: `remove <Entity> --yes` and
  * `apply --allow-removals`. They need the user's approval, whatever the agent decided.
  */
-export function destructiveHelperRun(command) {
-  for (const part of segments(command)) {
-    const remove = /jh\.mjs["']?\s+remove\s+([A-Za-z0-9_]+)/.exec(part);
-    if (remove && /\s--yes\b/.test(part) && !/\s--dry-run\b/.test(part)) {
-      return `Deletes the ${remove[1]} entity: its generated files, and its entries in .yo-rc.json, master.xml and the cache configuration. Approve only if you asked for this removal and saw the list of files.`;
+const NESTED_SHELLS = new Set(['bash', 'cmd', 'dash', 'fish', 'ksh', 'powershell', 'pwsh', 'sh', 'zsh']);
+const NESTED_COMMAND_FLAG = /^(?:-[a-z]*c|-command|\/[ck])$/i;
+
+function destructiveHelperRunAt(command, depth) {
+  if (depth > 8) return undefined;
+  for (const nested of commandSubstitutions(command)) {
+    const hit = destructiveHelperRunAt(nested, depth + 1);
+    if (hit) return hit;
+  }
+  for (const part of shellSegments(command)) {
+    const tokens = shellTokens(part);
+    const start = commandIndex(tokens);
+    const exe = executableName(tokens[start]);
+    if (NESTED_SHELLS.has(exe)) {
+      for (let i = start + 1; i < tokens.length - 1; i++) {
+        if (!NESTED_COMMAND_FLAG.test(tokens[i])) continue;
+        const nested = destructiveHelperRunAt(tokens[i + 1], depth + 1);
+        if (nested) return nested;
+      }
     }
-    if (/jh\.mjs["']?\s+apply\b/.test(part) && /\s--allow-removals\b/.test(part) && !/\s--dry-run\b/.test(part)) {
+    if (exe === 'eval') {
+      const args = tokens.slice(start + 1);
+      if (args[0] === '--') args.shift();
+      const nested = destructiveHelperRunAt(args.join(' '), depth + 1);
+      if (nested) return nested;
+    }
+    const at = tokens.findIndex(t => baseName(t).toLowerCase() === 'jh.mjs');
+    if (at === -1) continue;
+    const subcommand = tokens[at + 1];
+    const rest = tokens.slice(at + 2);
+    if (subcommand === 'remove' && rest.includes('--yes') && !rest.includes('--dry-run')) {
+      const entity = rest.find(t => !t.startsWith('--')) ?? 'the';
+      return `Deletes the ${entity} entity: its generated files, and its entries in .yo-rc.json, master.xml and the cache configuration. Approve only if you asked for this removal and saw the list of files.`;
+    }
+    if (subcommand === 'apply' && rest.includes('--allow-removals') && !rest.includes('--dry-run')) {
       return 'Applies a JDL that removes fields or relationships: their columns and data go too. Approve only if you asked for these removals.';
     }
   }
   return undefined;
+}
+
+export function destructiveHelperRun(command) {
+  return destructiveHelperRunAt(command, 0);
+}
+
+function segmentRunsJdl(part) {
+  const tokens = shellTokens(part);
+  let i = commandIndex(tokens);
+  const exe = executableName(tokens[i]);
+  if (exe === 'npx') {
+    i++;
+    while (i < tokens.length && tokens[i].startsWith('-')) i++;
+    const pkg = executableName(tokens[i]);
+    if (pkg !== 'jhipster' && pkg !== 'generator-jhipster') return false;
+    i++;
+  } else if (exe === 'jhipster' || exe === 'generator-jhipster') {
+    i++;
+  } else {
+    return false;
+  }
+  while (i < tokens.length && tokens[i].startsWith('-')) i++;
+  const subcommand = ungroup(tokens[i]);
+  return subcommand === 'jdl' || subcommand === 'import-jdl';
+}
+
+const escapesFullRun = part => /--json-only\b/.test(part) || /\bJHIPSTER_AGENT_FULL=1\b/.test(part);
+
+function segmentRunsFullJdl(part) {
+  return segmentRunsJdl(part) && !escapesFullRun(part);
+}
+
+const JDL_RUN = /(^|[\s;&|(])(?:npx\s+(?:-y\s+|--yes\s+)?)?(?:jhipster|generator-jhipster)\s+(?:jdl|import-jdl)\b/;
+
+function commandsRunFullJdl(command) {
+  const parts = shellSegments(command);
+  if (parts.some(segmentRunsFullJdl)) return true;
+  // Fallback for a form the tokenizer cannot read, such as a command substitution or redirection
+  // before the command. The escape flags stay scoped to the part that runs the JDL.
+  return parts.some(part => JDL_RUN.test(part) && !escapesFullRun(part));
 }
 
 /**
@@ -178,8 +427,6 @@ export function ticketsFor(command) {
   if (/jh\.mjs["']?\s+apply\b/.test(command) && /--allow-removals\b/.test(command)) tickets.push({ action: 'allow-removals', target: '*' });
   return tickets.length ? tickets : [{ action: 'remove', target: '*' }, { action: 'allow-removals', target: '*' }];
 }
-
-const JDL_RUN = /(^|[\s;&|(])(?:npx\s+(?:-y\s+|--yes\s+)?)?(?:jhipster|generator-jhipster)\s+(?:jdl|import-jdl)\b/;
 
 /**
  * PreToolUse on shell commands: `jhipster jdl` on a project that already has entities
@@ -223,8 +470,7 @@ function guardCommand(input) {
     }
     return { ask: destructive };
   }
-  if (!JDL_RUN.test(command)) return undefined;
-  if (/--json-only\b/.test(command) || /\bJHIPSTER_AGENT_FULL=1\b/.test(command)) return undefined;
+  if (!commandsRunFullJdl(command)) return undefined;
   const projectDir = findProjectDir(inputCwd(input));
   if (!projectDir || listEntities(projectDir).length === 0) return undefined;
   const deny = [

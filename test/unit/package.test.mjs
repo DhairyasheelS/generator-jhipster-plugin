@@ -18,7 +18,9 @@ test('package.json is ready for a provenance publish', () => {
 test('the npm package holds the plugin and nothing else', () => {
   const res = spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: root, encoding: 'utf8', shell: process.platform === 'win32' });
   assert.equal(res.status, 0, res.stderr);
-  const files = JSON.parse(res.stdout)[0].files.map(f => f.path.split('\\').join('/'));
+  const packed = JSON.parse(res.stdout);
+  const report = Array.isArray(packed) ? packed[0] : Object.values(packed)[0];
+  const files = report.files.map(f => f.path.split('\\').join('/'));
   for (const needed of ['scripts/jh.mjs', 'scripts/install.mjs', 'skills/setup/SKILL.md', 'hooks/hooks.json', '.claude-plugin/plugin.json', 'LICENSE']) {
     assert.ok(files.includes(needed), `missing ${needed}`);
   }

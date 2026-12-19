@@ -49,7 +49,7 @@ export const AGENTS = {
 };
 
 export function parseArgs(argv) {
-  const opts = { agents: ['agents'], global: false, project: process.cwd(), hooks: false, uninstall: false, dryRun: false, list: false, home: undefined };
+  const opts = { agents: ['agents'], agentsSpecified: false, global: false, project: process.cwd(), hooks: false, uninstall: false, dryRun: false, list: false, home: undefined };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const value = () => {
@@ -57,9 +57,13 @@ export function parseArgs(argv) {
       if (v === undefined) throw new Error(`${a} needs a value`);
       return v;
     };
-    if (a === '--agent' || a === '-a') opts.agents = value().split(',').map(s => s.trim()).filter(Boolean);
-    else if (a.startsWith('--agent=')) opts.agents = a.slice(8).split(',').filter(Boolean);
-    else if (a === '--global' || a === '-g') opts.global = true;
+    if (a === '--agent' || a === '-a') {
+      opts.agents = value().split(',').map(s => s.trim()).filter(Boolean);
+      opts.agentsSpecified = true;
+    } else if (a.startsWith('--agent=')) {
+      opts.agents = a.slice(8).split(',').filter(Boolean);
+      opts.agentsSpecified = true;
+    } else if (a === '--global' || a === '-g') opts.global = true;
     else if (a === '--project') opts.project = path.resolve(value());
     else if (a === '--home') opts.home = path.resolve(value());
     else if (a === '--hooks') opts.hooks = true;
@@ -70,6 +74,7 @@ export function parseArgs(argv) {
     else throw new Error(`unknown argument ${a}`);
   }
   if (opts.agents.includes('all')) opts.agents = Object.keys(AGENTS);
+  if (opts.uninstall && !opts.agentsSpecified) opts.agents = Object.keys(AGENTS);
   for (const name of opts.agents) if (!AGENTS[name]) throw new Error(`unknown agent "${name}". Known: ${Object.keys(AGENTS).join(', ')}, all`);
   return opts;
 }
@@ -82,6 +87,8 @@ function resolvePath(p, { project, homeDir }) {
 /** Plans and performs the install. Returns the list of actions, as text, for the report. */
 export function install(opts, { homeDir = os.homedir(), source = SOURCE } = {}) {
   const actions = [];
+  const touched = new Set();
+  const cleaned = new Set();
   const write = (file, content) => {
     actions.push(`write ${file}`);
     if (opts.dryRun) return;
@@ -118,7 +125,10 @@ export function install(opts, { homeDir = os.homedir(), source = SOURCE } = {}) 
         actions.push(`skip ${dest}: exists and was not installed by this plugin`);
         continue;
       }
-      if (ours) remove(dest);
+      if (ours) {
+        remove(dest);
+        if (opts.uninstall) cleaned.add(dest);
+      }
       if (opts.uninstall) continue;
       for (const rel of listFiles(path.join(source, 'skills', name))) {
         let content = fs.readFileSync(path.join(source, 'skills', name, rel));
@@ -126,6 +136,7 @@ export function install(opts, { homeDir = os.homedir(), source = SOURCE } = {}) 
         write(path.join(dest, rel), content);
       }
       write(path.join(dest, MARKER), `${version}\n`);
+      touched.add(dest);
     }
   }
 
@@ -140,14 +151,105 @@ export function install(opts, { homeDir = os.homedir(), source = SOURCE } = {}) 
       const file = resolvePath(spec[scope], where);
       const current = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : undefined;
       if (!current && opts.uninstall) continue;
-      const cleaned = removeOurHooks(current ?? {});
-      const next = opts.uninstall ? cleaned : addHooks(cleaned, { helper, format: spec.format });
+      const cleanedConfig = removeOurHooks(current ?? {});
+      const next = opts.uninstall ? cleanedConfig : addHooks(cleanedConfig, { helper, format: spec.format });
       write(file, `${JSON.stringify(next, null, 2)}\n`);
+      if (opts.uninstall) cleaned.add(file);
+      else if (opts.hooks) touched.add(file);
     }
   }
 
-  if (opts.uninstall && !opts.home && fs.existsSync(path.join(home, MARKER))) remove(home);
+  // 4. The helper home is shared by every agent and project that installed it. Keep track of
+  //    owners, and remove the home only when no artifact still references it.
+  if (opts.uninstall) {
+    const registryState = readRegistry(home);
+    const registry = registryState.targets;
+    for (const target of cleaned) registry.delete(target);
+    const remainingRegistry = [...registry].filter(target => pathReferencesHome(target, home));
+    const remainingDiscovered = discoveredReferences({ home, project: opts.project, homeDir }).filter(target => !cleaned.has(target));
+    const remaining = new Set([...remainingRegistry, ...remainingDiscovered]);
+    if (!opts.dryRun && registryState.known && fs.existsSync(path.join(home, MARKER))) writeRegistry(home, new Set(remainingRegistry));
+    // Without a complete registry, another project may still use this helper. Keep it rather than
+    // guess from the current project and global skill folders alone.
+    if (remaining.size === 0 && registryState.known && !opts.home && fs.existsSync(path.join(home, MARKER))) remove(home);
+  } else if (touched.size && !opts.dryRun) {
+    const registry = readRegistry(home).targets;
+    for (const target of touched) registry.add(target);
+    writeRegistry(home, registry);
+  }
   return actions;
+}
+
+function registryPath(home) {
+  return path.join(home, '.installations.json');
+}
+
+function readRegistry(home) {
+  try {
+    const data = JSON.parse(fs.readFileSync(registryPath(home), 'utf8'));
+    if (!Array.isArray(data)) return { known: false, targets: new Set() };
+    return { known: true, targets: new Set(data.filter(p => typeof p === 'string')) };
+  } catch {
+    return { known: false, targets: new Set() };
+  }
+}
+
+function writeRegistry(home, targets) {
+  if (!fs.existsSync(path.join(home, MARKER))) return;
+  fs.writeFileSync(registryPath(home), `${JSON.stringify([...targets].sort(), null, 2)}\n`);
+}
+
+function hookFileReferencesHome(file, home) {
+  if (!fs.existsSync(file)) return false;
+  try {
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const candidates = [home, path.resolve(home), home.split(path.sep).join('/'), path.join(home, 'scripts', 'jh.mjs')];
+    for (const groups of Object.values(config?.hooks ?? {})) {
+      if (!Array.isArray(groups)) continue;
+      for (const group of groups) {
+        const entries = Array.isArray(group?.hooks) ? group.hooks : [group];
+        for (const entry of entries) {
+          if (isOurs(entry) && candidates.some(c => entry.command.includes(c))) return true;
+        }
+      }
+    }
+  } catch {
+    // An unreadable hook file is not evidence that the helper is still referenced.
+  }
+  return false;
+}
+
+function pathReferencesHome(target, home) {
+  try {
+    const stat = fs.statSync(target);
+    if (stat.isDirectory()) return fs.existsSync(path.join(target, MARKER));
+    if (stat.isFile()) return hookFileReferencesHome(target, home);
+  } catch {
+    // A missing artifact no longer references the helper.
+  }
+  return false;
+}
+
+function discoveredReferences({ home, project, homeDir }) {
+  const refs = new Set();
+  const where = { project, homeDir };
+  for (const spec of Object.values(AGENTS)) {
+    for (const scope of ['project', 'global']) {
+      const dir = resolvePath(spec.skills[scope], where);
+      if (fs.existsSync(dir)) {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (!entry.isDirectory() || !entry.name.startsWith(PREFIX)) continue;
+          const target = path.join(dir, entry.name);
+          if (fs.existsSync(path.join(target, MARKER))) refs.add(target);
+        }
+      }
+      if (spec.hooks) {
+        const file = resolvePath(spec.hooks[scope], where);
+        if (hookFileReferencesHome(file, home)) refs.add(file);
+      }
+    }
+  }
+  return [...refs];
 }
 
 /** Skill text for a copy: prefixed names, absolute helper path. */
@@ -196,7 +298,7 @@ export function addHooks(config, { helper, format }) {
   const group = (matcher, name, timeout = 10) => ({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: cmd(name), timeout }] });
   add('SessionStart', group(undefined, 'session-start'));
   add('PreToolUse', group('Edit|Write|MultiEdit|apply_patch', 'guard-edit'));
-  add('PreToolUse', group('Bash', 'guard-bash'));
+  add('PreToolUse', group('Bash|PowerShell', 'guard-bash'));
   add('PostToolUse', group('Edit|Write|MultiEdit|apply_patch', 'validate-jdl', 30));
   add('PostToolUse', group('Bash', 'check-bash'));
   return out;
@@ -216,12 +318,12 @@ const HELP = `Install the JHipster skills for coding agents.
 
 Usage: node scripts/install.mjs [options]
 
-  --agent <names>   comma-separated agents, or "all" (default: agents)
+  --agent <names>   comma-separated agents, or "all" (default: agents; with --uninstall: all)
   --global          install for the user (default: the project in --project)
   --project <dir>   project folder (default: current folder)
   --hooks           also install hooks, for agents that support them here (codex, cursor)
   --home <dir>      where the helper is kept (default: ~/.jhipster-agent-plugin)
-  --uninstall       remove what this installer added
+  --uninstall       remove what this installer added (all agents unless --agent is given)
   --dry-run         print what would change, change nothing
   --list            list the agents and their folders
 `;

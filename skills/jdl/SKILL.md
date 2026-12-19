@@ -18,7 +18,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/jh.mjs" validate <file>.jdl
 
 It runs the generator's own JDL importer in-process (well under a second) and reports syntax errors, undeclared entities, unknown field types, unknown option values and entities that no application lists. Inside a project, entities that already exist in `.jhipster/` count as declared, so a partial JDL that refers to them passes. A hook runs the same check after each write of a `.jdl` file and sends you the errors.
 
-What it does not catch: reserved names and anything a blueprint changes. Those fail at generation; read the first `ERROR!` line.
+What it does not catch: anything a blueprint changes. Those errors fail at generation; read the first `ERROR!` line.
 
 ## Shape of a file
 
@@ -52,7 +52,7 @@ Full syntax, every field type and validation, relationship forms and options: [r
 
 ## Rules that avoid the usual failures
 
-- Entity and enum names in `PascalCase`, field and relationship names in `camelCase`. JHipster refuses an entity named after a Java or JHipster reserved word (the error appears at generation, not in the check), and a name that is an SQL keyword, such as `Order`, gets a prefixed table name. Prefer specific names: `CustomerOrder` rather than `Order`.
+- Entity and enum names in `PascalCase`, field and relationship names in `camelCase`. `validate` reports reserved entity and field names, though a blueprint can add its own rules; a name that is an SQL keyword, such as `Order`, gets a prefixed table name. Prefer specific names: `CustomerOrder` rather than `Order`.
 - To link to the built-in user, write `to User with builtInEntity`; never declare `entity User`.
 - `required` on a relationship goes inside the braces: `Product{category(label) required} to Category`.
 - The `(label)` after a relationship name is the field shown in the UI; it must exist on the other entity.

@@ -2,7 +2,7 @@
 // Used to show what a removal leaves behind; it reads file names only.
 import fs from 'node:fs';
 import path from 'node:path';
-import { listEntities } from './project.mjs';
+import { listEntities, readYoRc } from './project.mjs';
 import { SKIPPED_DIRS } from './apply.mjs';
 
 export const kebab = name => name.replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/([A-Z])([A-Z][a-z])/g, '$1-$2').toLowerCase();
@@ -11,18 +11,56 @@ export const camel = name => name.charAt(0).toLowerCase() + name.slice(1);
 
 /** Returns the project-relative paths (with `/`) of the files generated for `entity`. */
 export function entityFiles(projectDir, entity) {
+  const config = readYoRc(projectDir) ?? {};
+  const entitySuffix = typeof config.entitySuffix === 'string' ? config.entitySuffix : '';
+  const dtoSuffix = typeof config.dtoSuffix === 'string' ? config.dtoSuffix : 'DTO';
   // A longer entity name that starts with this one (Customer, CustomerOrder) must not match.
   const longer = listEntities(projectDir).filter(n => n !== entity && n.startsWith(entity));
   const k = kebab(entity);
+  const frontend = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const classNames = new Set();
+  const add = suffix => classNames.add(`${entity}${suffix}`);
+  // Files named from entityClass (repository, service, resource, criteria, mapper, ...).
+  for (const suffix of [
+    'Resource',
+    'ResourceIT',
+    'Service',
+    'ServiceImpl',
+    'ServiceTest',
+    'Repository',
+    'RepositoryWithBagRelationships',
+    'RepositoryWithBagRelationshipsImpl',
+    'RepositoryInternal',
+    'RepositoryInternalImpl',
+    'SearchRepository',
+    'SearchRepositoryInternal',
+    'SearchRepositoryInternalImpl',
+    'QueryService',
+    'Criteria',
+    'CriteriaTest',
+    'Mapper',
+    'MapperTest',
+    'SqlHelper',
+    'RowMapper',
+    'GatlingTest',
+  ]) {
+    add(suffix);
+  }
+  // Domain files are named from persistClass (entityClass + entitySuffix).
+  for (const suffix of ['', 'Asserts', 'Test', 'TestSamples', 'Callback']) add(`${entitySuffix}${suffix}`);
+  // DTO files are named from entityClass + dtoSuffix.
+  add(dtoSuffix);
+  add(`${dtoSuffix}Test`);
+  const generatedClass = base => (base.endsWith('.java') || base.endsWith('.kt')) && classNames.has(base.replace(/\.(?:java|kt)$/, ''));
   const matchers = [
     rel => rel === `.jhipster/${entity}.json`,
-    (rel, base) => base.endsWith('.java') && new RegExp(`^${entity}(?=[A-Z.])`).test(base) && !longer.some(n => base.startsWith(n)),
-    (rel, base) => base.endsWith('.kt') && new RegExp(`^${entity}(?=[A-Z.])`).test(base) && !longer.some(n => base.startsWith(n)),
+    (rel, base) => generatedClass(base) && !longer.some(n => base.startsWith(n)),
     (rel, base) => new RegExp(`_added_entity_(constraints_)?${entity}\\.xml$`).test(base),
     rel => rel.includes('/fake-data/') && path.posix.basename(rel) === `${snake(entity)}.csv`,
     rel => rel.includes('/i18n/') && path.posix.basename(rel) === `${camel(entity)}.json`,
     rel => rel.includes(`/entities/${k}/`),
-    (rel, base) => /\.(ts|tsx|vue)$/.test(base) && base.startsWith(`${k}.`),
+    rel => new RegExp(`/shared/model/${frontend}\\.model\\.tsx?$`).test(rel),
+    rel => new RegExp(`/cypress/e2e/entity/${frontend}\\.cy\\.ts$`).test(rel),
   ];
   const out = [];
   const walk = dir => {

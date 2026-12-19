@@ -35,7 +35,8 @@
     ".cursor-plugin/",
     ".antigravity-plugin/",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "devDependencies": {
     "@eslint/js": "^10.0.1",
