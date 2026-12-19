@@ -151,3 +151,75 @@ test('--dry-run writes nothing', () => {
   assert.deepEqual(fs.readdirSync(project), []);
   assert.deepEqual(fs.readdirSync(homeDir), []);
 });
+
+test('default --uninstall leaves hook configs without our hooks byte-for-byte untouched', () => {
+  const homeDir = tmp();
+  const project = tmp();
+  install({ ...parseArgs(['--agent', 'agents']), project }, { homeDir });
+  const cursorFile = path.join(project, '.cursor', 'hooks.json');
+  const codexFile = path.join(project, '.codex', 'hooks.json');
+  const cursorText = '{"version":1,"hooks":{"stop":[{"command":"echo mine"}],"beforeReadFile":[]}}';
+  const codexText = '{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "echo mine" } ] } ] } }';
+  fs.mkdirSync(path.dirname(cursorFile), { recursive: true });
+  fs.mkdirSync(path.dirname(codexFile), { recursive: true });
+  fs.writeFileSync(cursorFile, cursorText);
+  fs.writeFileSync(codexFile, codexText);
+
+  const actions = install({ ...parseArgs(['--uninstall']), project }, { homeDir });
+  assert.equal(fs.readFileSync(cursorFile, 'utf8'), cursorText);
+  assert.equal(fs.readFileSync(codexFile, 'utf8'), codexText);
+  assert.ok(!actions.some(a => a === `write ${cursorFile}` || a === `write ${codexFile}`), actions.join('\n'));
+  assert.ok(!fs.existsSync(path.join(project, '.agents', 'skills', 'jhipster-setup')));
+  fs.rmSync(homeDir, { recursive: true, force: true });
+  fs.rmSync(project, { recursive: true, force: true });
+});
+
+test('--uninstall skips a hook config that is not strict JSON, warns, and removes the rest', () => {
+  const homeDir = tmp();
+  const project = tmp();
+  install({ ...parseArgs(['--agent', 'agents,codex,cursor', '--hooks']), project }, { homeDir });
+  const cursorFile = path.join(project, '.cursor', 'hooks.json');
+  const codexFile = path.join(project, '.codex', 'hooks.json');
+  // Hand-edited: a comment and a trailing comma.
+  const cursorText = `// mine\n${fs.readFileSync(cursorFile, 'utf8').replace(/\n}\n$/, ',\n}\n')}`;
+  fs.writeFileSync(cursorFile, cursorText);
+  const helper = path.join(homeDir, '.jhipster-agent-plugin', 'scripts', 'jh.mjs');
+
+  const warnings = [];
+  let actions;
+  assert.doesNotThrow(() => {
+    actions = install({ ...parseArgs(['--uninstall']), project }, { homeDir, warn: m => warnings.push(m) });
+  });
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].includes(cursorFile), warnings[0]);
+  assert.match(warnings[0], /not valid JSON/);
+  assert.match(warnings[0], /by hand/);
+  assert.ok(actions.includes(`skip ${cursorFile}: not valid JSON`));
+  assert.equal(fs.readFileSync(cursorFile, 'utf8'), cursorText, 'the unparsable file is left as it was');
+  assert.deepEqual(JSON.parse(fs.readFileSync(codexFile, 'utf8')), { hooks: {} }, 'the other hook config is still cleaned');
+  assert.ok(!fs.existsSync(path.join(project, '.agents', 'skills', 'jhipster-setup')));
+  assert.ok(!fs.existsSync(path.join(project, '.cursor', 'skills', 'jhipster-setup')));
+  assert.ok(fs.existsSync(helper), 'the skipped hooks still call the helper, so it is kept');
+
+  // Once the file is fixed, a second uninstall finishes the job.
+  fs.writeFileSync(cursorFile, cursorText.replace('// mine\n', '').replace(/,\n}\n$/, '\n}\n'));
+  install({ ...parseArgs(['--uninstall']), project }, { homeDir, warn: m => warnings.push(m) });
+  assert.equal(warnings.length, 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(cursorFile, 'utf8')), { version: 1, hooks: {} });
+  assert.ok(!fs.existsSync(path.join(homeDir, '.jhipster-agent-plugin')));
+  fs.rmSync(homeDir, { recursive: true, force: true });
+  fs.rmSync(project, { recursive: true, force: true });
+});
+
+test('--hooks install refuses a hook config that is not strict JSON before writing anything', () => {
+  const homeDir = tmp();
+  const project = tmp();
+  const cursorFile = path.join(project, '.cursor', 'hooks.json');
+  fs.mkdirSync(path.dirname(cursorFile), { recursive: true });
+  fs.writeFileSync(cursorFile, '{ "version": 1, }');
+  assert.throws(() => install({ ...parseArgs(['--agent', 'cursor', '--hooks']), project }, { homeDir }), /not valid JSON/);
+  assert.deepEqual(fs.readdirSync(homeDir), []);
+  assert.deepEqual(fs.readdirSync(path.join(project, '.cursor')), ['hooks.json']);
+  fs.rmSync(homeDir, { recursive: true, force: true });
+  fs.rmSync(project, { recursive: true, force: true });
+});

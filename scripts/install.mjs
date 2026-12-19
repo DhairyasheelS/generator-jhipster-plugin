@@ -85,7 +85,7 @@ function resolvePath(p, { project, homeDir }) {
 }
 
 /** Plans and performs the install. Returns the list of actions, as text, for the report. */
-export function install(opts, { homeDir = os.homedir(), source = SOURCE } = {}) {
+export function install(opts, { homeDir = os.homedir(), source = SOURCE, warn = message => process.stderr.write(`${message}\n`) } = {}) {
   const actions = [];
   const touched = new Set();
   const cleaned = new Set();
@@ -105,6 +105,28 @@ export function install(opts, { homeDir = os.homedir(), source = SOURCE } = {}) 
   const helper = `node "${path.join(home, 'scripts', 'jh.mjs')}"`;
   const version = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8')).version;
   const skillNames = fs.readdirSync(path.join(source, 'skills')).filter(n => fs.existsSync(path.join(source, 'skills', n, 'SKILL.md')));
+
+  // Hook configs are read before anything changes, so a file that cannot be parsed stops an
+  // install before it starts, and is skipped by an uninstall that still removes everything else.
+  const hookFiles = new Map();
+  const unparsedHookFiles = new Set();
+  if (opts.hooks || opts.uninstall) {
+    for (const agent of opts.agents) {
+      const spec = AGENTS[agent].hooks;
+      if (!spec) continue;
+      const file = resolvePath(spec[scope], where);
+      if (hookFiles.has(file) || unparsedHookFiles.has(file) || !fs.existsSync(file)) continue;
+      const text = fs.readFileSync(file, 'utf8');
+      try {
+        hookFiles.set(file, JSON.parse(text));
+      } catch (error) {
+        if (!opts.uninstall) throw new Error(`${file} is not valid JSON (${error.message}); fix it before installing hooks`, { cause: error });
+        unparsedHookFiles.add(file);
+        actions.push(`skip ${file}: not valid JSON`);
+        warn(`warning: skipped ${file}: it is not valid JSON (${error.message}). The JHipster hooks in it, if any, were not removed; delete the entries that run jh.mjs by hand.`);
+      }
+    }
+  }
 
   // 1. The helper's home.
   if (!opts.uninstall && path.resolve(home) !== path.resolve(source)) {
@@ -149,8 +171,10 @@ export function install(opts, { homeDir = os.homedir(), source = SOURCE } = {}) 
         continue;
       }
       const file = resolvePath(spec[scope], where);
-      const current = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : undefined;
-      if (!current && opts.uninstall) continue;
+      if (unparsedHookFiles.has(file)) continue;
+      const current = hookFiles.get(file);
+      // Uninstall rewrites a hook config only when it holds one of our entries.
+      if (opts.uninstall && !hasOurHooks(current)) continue;
       const cleanedConfig = removeOurHooks(current ?? {});
       const next = opts.uninstall ? cleanedConfig : addHooks(cleanedConfig, { helper, format: spec.format });
       write(file, `${JSON.stringify(next, null, 2)}\n`);
@@ -165,9 +189,11 @@ export function install(opts, { homeDir = os.homedir(), source = SOURCE } = {}) 
     const registryState = readRegistry(home);
     const registry = registryState.targets;
     for (const target of cleaned) registry.delete(target);
-    const remainingRegistry = [...registry].filter(target => pathReferencesHome(target, home));
+    // A hook config that was skipped but may still run our hooks keeps the helper they call.
+    const skippedOurs = [...unparsedHookFiles].filter(file => /jh\.mjs\\?" hook /.test(fs.readFileSync(file, 'utf8')));
+    const remainingRegistry = [...registry].filter(target => pathReferencesHome(target, home) || skippedOurs.includes(target));
     const remainingDiscovered = discoveredReferences({ home, project: opts.project, homeDir }).filter(target => !cleaned.has(target));
-    const remaining = new Set([...remainingRegistry, ...remainingDiscovered]);
+    const remaining = new Set([...remainingRegistry, ...remainingDiscovered, ...skippedOurs]);
     if (!opts.dryRun && registryState.known && fs.existsSync(path.join(home, MARKER))) writeRegistry(home, new Set(remainingRegistry));
     // Without a complete registry, another project may still use this helper. Keep it rather than
     // guess from the current project and global skill folders alone.
@@ -263,6 +289,17 @@ export function adaptSkillText(text, { home, skillNames }) {
 
 function isOurs(entry) {
   return typeof entry?.command === 'string' && entry.command.includes(HOOK_TAG);
+}
+
+/** Whether a hook config holds at least one entry this installer added, in either schema. */
+export function hasOurHooks(config) {
+  for (const groups of Object.values(config?.hooks ?? {})) {
+    if (!Array.isArray(groups)) continue;
+    for (const g of groups) {
+      if (Array.isArray(g?.hooks) ? g.hooks.some(isOurs) : isOurs(g)) return true;
+    }
+  }
+  return false;
 }
 
 /** Removes the hook entries this installer added, in either schema, keeping everything else. */

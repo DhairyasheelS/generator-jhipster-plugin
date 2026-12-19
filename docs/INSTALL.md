@@ -103,8 +103,8 @@ npx github:avdev4j/generator-jhipster-plugin --agent <agent> [--global] [--hooks
 | `--agent <names>` | One or more of `agents` (default), `claude`, `codex`, `copilot`, `cursor`, `opencode`, `windsurf`, `antigravity`, `kiro`, comma-separated, or `all`. `--list` prints each agent's folders. With `--uninstall`, omitting `--agent` removes every agent's installed artifacts. |
 | `--global` | Install for your user account instead of the current project. |
 | `--project <dir>` | The project to install into (default: the current folder). |
-| `--hooks` | Also install the hooks, for `codex` and `cursor`. Existing hooks in the file are kept. |
-| `--uninstall` | Remove the skills and hooks this installer added, and its helper copy once no remaining installation references it. Nothing else is touched. |
+| `--hooks` | Also install the hooks, for `codex` and `cursor`. Existing hooks in the file are kept. The file must be strict JSON (no comments or trailing commas); otherwise nothing is installed. |
+| `--uninstall` | Remove the skills and hooks this installer added, and its helper copy once no remaining installation references it. Nothing else is touched: a hooks file that holds none of these hooks is not rewritten. A hooks file that is not strict JSON is skipped with a warning, and its hooks must be removed by hand; the helper copy is then kept for them. |
 | `--dry-run` | Print what would change. |
 
 What it does:
