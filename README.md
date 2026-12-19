@@ -27,6 +27,8 @@ Hooks, active in every session:
 - **You approve deletions**: removing an entity (`remove <Entity> --yes`) or applying a JDL that drops fields (`apply --allow-removals`) asks for your approval first. While the hooks run, the helper refuses these commands unless the hook saw them and asked you, so a command written in an unusual way fails instead of skipping the question.
 - **JDL check on write**: every `.jdl` file the agent writes is checked with the generator's own parser, and errors go straight back to the agent. The hook only uses a generator installed outside the project (a global `generator-jhipster`), never code from the project's `node_modules`; with a project-local generator only, it asks the agent to run the check as a command instead.
 
+The hooks catch an agent's mistakes; they are not a sandbox against an agent or a repository that sets out to get around them. See the [threat model](docs/DESIGN.md#threat-model).
+
 ## Install
 
 Requirements: Node 22 or later, and generator-jhipster (`npm install -g generator-jhipster`) or a JHipster project with its own `node_modules`.

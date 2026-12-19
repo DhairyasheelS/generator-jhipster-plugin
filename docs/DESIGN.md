@@ -24,6 +24,21 @@ Make a coding agent good at JHipster: create an application from a model, change
 | **One helper, many hosts.** Hook handlers return a neutral result (`context`, `deny`, `block`) that `formatOutput` writes in each host's schema (`--format claude` or `cursor`); input readers accept each host's fields (Codex's `apply_patch` patch text, Cursor's `beforeShellExecution`). | Adding an agent is a manifest plus, at most, an output format, not new logic. |
 | **An installer for agents without a usable plugin system.** `scripts/install.mjs` copies the helper to a stable home and the skills, prefixed `jhipster-`, into each agent's skills folder. | The shared `.agents/skills` folder is read by most agents; the prefix avoids clashes with other skills named `setup` or `jdl`. |
 
+## Threat model
+
+The plugin runs on the user's machine, in an agent session, with the user's rights. What it protects, and what it does not:
+
+| | |
+| :- | :- |
+| **What the guards are for** | An agent that cooperates but makes mistakes: a hand edit of `.jhipster/*.json`, a full `jhipster jdl` that overwrites custom code, a removal chained after a preview without asking. Each guard turns such a mistake into a refusal with the right command to run instead. |
+| **What they are not** | A sandbox. An agent that sets out to get around them can: it has a shell, and the guards read commands and files it controls. A hostile agent, or a user who asks the agent to bypass a guard, is out of scope. The agent's own permission system and the user's review of its commands are the boundary there. |
+| **Untrusted input** | The project. A cloned repository can contain anything, so the hooks, which run without the user's approval, must not trust it: they don't run code from it, and they don't pass its text to the agent as anything but data. A finding there is a vulnerability, to report privately as `SECURITY.md` describes. |
+| **Commands the user approves** | `jh.mjs validate`, `apply` and `export` use the project's own generator, as `jhipster` does. They run as normal agent commands, which the user sees and can refuse. |
+| **The user's escapes** | `JHIPSTER_AGENT_ALLOW_CONFIG_EDITS=1` and `JHIPSTER_AGENT_FULL=1` turn a guard off. The shell guard refuses a command that sets the first itself; the second is visible in the command the user approves. |
+| **Supply chain** | Installs follow the repository. A change merged to `main` reaches every user who installs from it, so `main` and release tags must be protected ([CI.md](CI.md)), and users who want only reviewed releases pin a tag. |
+
+When a guard misses a form of command, the fix is welcome, but the design aims for checks that fail closed or look at the result (files changed, entities overwritten) rather than an ever longer list of command patterns.
+
 ## Components
 
 ```
