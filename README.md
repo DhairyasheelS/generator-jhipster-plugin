@@ -75,7 +75,7 @@ Add `--json` for machine-readable output.
 
 ## How it works
 
-See [docs/DESIGN.md](docs/DESIGN.md) for the choices behind the plugin and the generator changes that would let it drop its workarounds. Contributors and coding agents: see [AGENTS.md](AGENTS.md).
+See [docs/DESIGN.md](docs/DESIGN.md) for the choices behind the plugin and the generator changes that would let it drop its workarounds. Contributors and coding agents: see [AGENTS.md](AGENTS.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 
