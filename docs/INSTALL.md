@@ -1,6 +1,6 @@
 # Install for each coding agent
 
-The same five skills and the same helper (`scripts/jh.mjs`) serve every agent. What differs is how an agent loads them:
+The same skills and the same helper (`scripts/jh.mjs`) serve every agent. What differs is how an agent loads them:
 
 - **As a plugin**, where the agent has a plugin system: skills, hooks and helper come in one install and update together.
 - **With the installer**, for any agent that reads `SKILL.md` skills: it copies the skills into the agent's skills folder and, for Codex and Cursor, can add the hooks.

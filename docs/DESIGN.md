@@ -54,7 +54,7 @@ skills/entities                   change the model of an existing application (+
 skills/deploy                     Docker Compose, Kubernetes and CI/CD files without prompts
 skills/upgrade                    jhipster upgrade with git, conflict resolution
 hooks/hooks.json                  SessionStart, PreToolUse (Edit|Write|MultiEdit, Bash), PostToolUse (*.jdl, Bash)
-scripts/jh.mjs                    helper CLI: context, validate, apply [--dry-run], export, files, hook <name>
+scripts/jh.mjs                    helper CLI: context, validate, apply [--dry-run] [--allow-removals], export, files, remove <Entity> [--yes], hook <name>
 ```
 
 `jh.mjs` resolves generator-jhipster like the global `jhipster` binary does: the project's `node_modules` first, then the `jhipster` on `PATH` (`JHIPSTER_AGENT_GENERATOR` forces one). It runs it with `node <bin>`, no shell, `CI=true` and stdin closed, so a prompt fails at once instead of hanging.
@@ -79,7 +79,9 @@ Each workaround below belongs in generator-jhipster. When it lands there, the pl
 
 ## Next
 
-- Skills for `deployment`/`docker-compose`/`kubernetes` and `ci-cd`.
 - Measure with the JHipster MCP evaluation suite against the plugin alone, compare with the MCP server baseline, and tune descriptions.
-- Verify the Copilot CLI and Cursor hooks in live sessions, and add Antigravity hooks once its hook input format is documented.
-- When JHipster Online serves an MCP endpoint, declare it in `.mcp.json` for what only a service can do (shared models, generating into a GitHub repository).
+- Replay the [real-session protocol](TESTING.md) on the current release, then on Codex and Cursor, whose hooks have not been seen in a live session; verify the Copilot CLI hooks too, and add Antigravity hooks once its hook input format is documented.
+- Test `remove` on generated applications for each client framework, and with DTOs, Kotlin and reactive options: it is the most destructive command and the least tested.
+- One source for the hook definitions: `hooks/hooks.json`, `hooks/cursor-hooks.json` and the installer's copies, with a test that fails when they differ.
+- Skills for blueprints (installing and using one, not only noticing it) and for adding a language or an application option to an existing application.
+- When JHipster Online serves an MCP endpoint, declare it in `.mcp.json` for what only a service can do (shared models, generating into a GitHub repository), and make this repository the single source of the skills it serves.
