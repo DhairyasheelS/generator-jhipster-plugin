@@ -132,8 +132,43 @@ const REDIRECT_TO_PROTECTED = /(>{1,2}|\btee\s+(-a\s+)?)\s*["']?[^\s;&|"']*(?:\.
 const WRITE_VERB =
   /(^|[\s;&|(])(sed\s+(-[^\s]*\s+)*(-i|--in-place)|perl\s+(-[^\s]*\s+)*-[a-z]*i|mv|rm|truncate|set-content|add-content|out-file|clear-content|remove-item|move-item|rename-item|new-item|set-item|clear-item|tee-object|del|erase|sc|ac|ni|ri|mi)\b|writeFile|writeAllText|writeAllLines|writeAllBytes|appendAllText|appendAllLines|\.write\(|open\([^)]*['"][wa]['"]/i;
 // cp, install, ln and Copy-Item write their last argument only: copying a protected file elsewhere is a read.
-const COPY_TO_PROTECTED =
-  /(^|[\s;&|(])(copy-item|cpi|robocopy|xcopy|copy|cp|install|ln)\s.*[\s"'=/\\](?:\.yo-rc\.json|\.jhipster[\\/][^\s"']*)["']?(?:\s+-[^\s]+(?:\s+\S+)?)*\s*$/i;
+const COPY_VERB = /(^|[\s;&|(])(copy-item|cpi|robocopy|xcopy|copy|cp|install|ln)\s/i;
+const PATH_DELIMITER = /["'=/\\]/;
+
+/**
+ * A word that ends with .yo-rc.json or a .jhipster/ path (then an optional closing quote), right
+ * after a delimiter, or at the word's start when `atStart` is allowed.
+ */
+function endsWithProtectedPath(word, atStart) {
+  const text = /["']$/.test(word) ? word.slice(0, -1) : word;
+  const delimited = p => (p === 0 ? atStart : PATH_DELIMITER.test(text[p - 1]));
+  if (/\.yo-rc\.json$/i.test(text) && delimited(text.length - '.yo-rc.json'.length)) return true;
+  // A .jhipster/ path runs to the end of the word without quotes.
+  const from = Math.max(text.lastIndexOf('"'), text.lastIndexOf("'")) + 1;
+  for (const m of text.slice(from).matchAll(/\.jhipster[\\/]/gi)) {
+    if (delimited(from + m.index)) return true;
+  }
+  return false;
+}
+
+/**
+ * A copy command whose destination is a protected path: after the path come only options, each
+ * with at most one value (`cp x .yo-rc.json -Force`). Linear in the length of the segment.
+ */
+function copyToProtected(segment) {
+  const verb = COPY_VERB.exec(segment);
+  if (!verb) return false;
+  const rest = segment.slice(verb.index + verb[0].length);
+  const words = [...rest.matchAll(/\S+/g)];
+  // trailing[i]: words i.. are options, each optionally followed by one value.
+  const trailing = new Array(words.length + 2).fill(false);
+  trailing[words.length] = true;
+  for (let i = words.length - 1; i >= 0; i--) {
+    trailing[i] = /^-\S/.test(words[i][0]) && (trailing[i + 1] || trailing[i + 2]);
+  }
+  // A path at the start of a word needs whitespace before it, beyond the one after the verb.
+  return words.some((word, i) => trailing[i + 1] && endsWithProtectedPath(word[0], word.index > 0));
+}
 
 /**
  * The command with its line continuations removed: a shell drops a backslash followed by a newline,
@@ -354,7 +389,7 @@ export function configWrite(command) {
   for (const part of shellSegments(command)) {
     if (!PROTECTED_PATH.test(part)) continue;
     if (/^\s*git\s+(checkout|restore|diff|show|log|status|add)\b/.test(part)) continue;
-    if (WRITE_VERB.test(part) || COPY_TO_PROTECTED.test(part)) return 'writes a generator-owned file from the shell';
+    if (WRITE_VERB.test(part) || copyToProtected(part)) return 'writes a generator-owned file from the shell';
   }
   return undefined;
 }
