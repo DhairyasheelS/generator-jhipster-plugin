@@ -203,6 +203,49 @@ test('configWrite catches shell writes to generator-owned files and the escape v
   }
 });
 
+test('configWrite counts short PowerShell aliases only where a command starts', () => {
+  for (const command of [
+    'ni .jhipster/Foo.json',
+    'ni .jhipster\\Product.json -Force',
+    'del .yo-rc.json',
+    'erase .yo-rc.json',
+    'sc .yo-rc.json "{}"',
+    'ac -Path .jhipster\\Product.json -Value x',
+    'ri .yo-rc.json',
+    'mi src/x .jhipster\\Product.json',
+    'cpi /tmp/x.json .yo-rc.json',
+    'copy x .yo-rc.json',
+    'cd app; del .yo-rc.json',
+    'Get-Content x | sc .yo-rc.json',
+    'sudo del .yo-rc.json',
+    '(ni .jhipster/Foo.json)',
+    'echo $(ni .jhipster/Foo.json)',
+    'Get-ChildItem | ForEach-Object { del .yo-rc.json }',
+    'Set-Content .yo-rc.json "{}"',
+    'Remove-Item .yo-rc.json',
+    "[IO.File]::WriteAllText('.yo-rc.json', '{}')",
+    'rm .jhipster/Product.json',
+  ]) {
+    assert.ok(configWrite(command), command);
+  }
+  for (const command of [
+    'grep ni .yo-rc.json',
+    'grep del .yo-rc.json',
+    'grep mi .yo-rc.json',
+    'grep -n sc .yo-rc.json',
+    'grep ac .jhipster/Product.json',
+    'grep ri .yo-rc.json',
+    'grep erase .yo-rc.json',
+    'grep cpi .yo-rc.json',
+    'grep copy .yo-rc.json',
+    'Select-String -Pattern ni .yo-rc.json',
+    'cpi .yo-rc.json /tmp/backup.json',
+    'copy .yo-rc.json backup.json',
+  ]) {
+    assert.equal(configWrite(command), undefined, command);
+  }
+});
+
 test('configWrite checks copy destinations in linear time', () => {
   for (const command of [
     'cp x .jhipster/a ' + '-a '.repeat(200) + 'b c',

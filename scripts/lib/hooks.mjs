@@ -130,9 +130,9 @@ const ESCAPE_HINT =
 const PROTECTED_PATH = /(^|[\s"'=/\\])(?:\.yo-rc\.json|\.jhipster[\\/][^\s"';&|]*)/i;
 const REDIRECT_TO_PROTECTED = /(>{1,2}|\btee\s+(-a\s+)?)\s*["']?[^\s;&|"']*(?:\.yo-rc\.json|\.jhipster[\\/])/i;
 const WRITE_VERB =
-  /(^|[\s;&|(])(sed\s+(-[^\s]*\s+)*(-i|--in-place)|perl\s+(-[^\s]*\s+)*-[a-z]*i|mv|rm|truncate|set-content|add-content|out-file|clear-content|remove-item|move-item|rename-item|new-item|set-item|clear-item|tee-object|del|erase|sc|ac|ni|ri|mi)\b|writeFile|writeAllText|writeAllLines|writeAllBytes|appendAllText|appendAllLines|\.write\(|open\([^)]*['"][wa]['"]/i;
+  /(^|[\s;&|(])(sed\s+(-[^\s]*\s+)*(-i|--in-place)|perl\s+(-[^\s]*\s+)*-[a-z]*i|mv|rm|truncate|set-content|add-content|out-file|clear-content|remove-item|move-item|rename-item|new-item|set-item|clear-item|tee-object)\b|writeFile|writeAllText|writeAllLines|writeAllBytes|appendAllText|appendAllLines|\.write\(|open\([^)]*['"][wa]['"]/i;
 // cp, install, ln and Copy-Item write their last argument only: copying a protected file elsewhere is a read.
-const COPY_VERB = /(^|[\s;&|(])(copy-item|cpi|robocopy|xcopy|copy|cp|install|ln)\s/i;
+const COPY_VERB = /(^|[\s;&|(])(copy-item|robocopy|xcopy|cp|install|ln)\s/i;
 const PATH_DELIMITER = /["'=/\\]/;
 
 /**
@@ -379,6 +379,26 @@ function commandIndex(tokens) {
   }
 }
 
+// Short PowerShell and cmd aliases are common words (`grep ni .yo-rc.json`), so they count only
+// where a command starts: at the segment's command, or right after `(`, `{` or `$(`.
+const WRITE_ALIASES = new Set(['ac', 'del', 'erase', 'mi', 'ni', 'ri', 'sc']);
+const COPY_ALIASES = new Set(['copy', 'cpi']);
+
+function aliasWrite(command, depth) {
+  if (depth > 8) return false;
+  for (const segment of shellSegments(command)) {
+    const tokens = shellTokens(segment);
+    const first = commandIndex(tokens);
+    for (let i = first; i < tokens.length; i++) {
+      if (i > first && !/^[({]/.test(tokens[i]) && !/[({]$/.test(tokens[i - 1])) continue;
+      const exe = executableName(tokens[i]);
+      if (WRITE_ALIASES.has(exe)) return true;
+      if (COPY_ALIASES.has(exe) && copyToProtected(`copy-item ${segment}`)) return true;
+    }
+  }
+  return commandSubstitutions(command).some(nested => aliasWrite(nested, depth + 1));
+}
+
 /**
  * A shell command that writes .yo-rc.json or .jhipster/*.json, or sets the plugin's escape
  * variable itself. Reads (cat, jq, grep, Get-Content) and git restores are fine.
@@ -389,7 +409,7 @@ export function configWrite(command) {
   for (const part of shellSegments(command)) {
     if (!PROTECTED_PATH.test(part)) continue;
     if (/^\s*git\s+(checkout|restore|diff|show|log|status|add)\b/.test(part)) continue;
-    if (WRITE_VERB.test(part) || copyToProtected(part)) return 'writes a generator-owned file from the shell';
+    if (WRITE_VERB.test(part) || copyToProtected(part) || aliasWrite(part, 0)) return 'writes a generator-owned file from the shell';
   }
   return undefined;
 }
