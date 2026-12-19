@@ -119,12 +119,12 @@ const ESCAPE_HINT =
 const PROTECTED_PATH = /(^|[\s"'=/\\])(?:\.yo-rc\.json|\.jhipster[\\/][^\s"';&|]*)/i;
 const REDIRECT_TO_PROTECTED = /(>{1,2}|\btee\s+(-a\s+)?)\s*["']?[^\s;&|"']*(?:\.yo-rc\.json|\.jhipster[\\/])/i;
 const WRITE_VERB =
-  /(^|[\s;&|(])(sed\s+(-[^\s]*\s+)*(-i|--in-place)|perl\s+(-[^\s]*\s+)*-[a-z]*i|mv|rm|truncate|set-content|add-content|out-file|clear-content|remove-item|move-item|rename-item|new-item|set-item|clear-item|tee-object|del|erase)\b|writeFile|\.write\(|open\([^)]*['"][wa]['"]/i;
-// cp, install and ln write their last argument only: copying a protected file elsewhere is a read.
+  /(^|[\s;&|(])(sed\s+(-[^\s]*\s+)*(-i|--in-place)|perl\s+(-[^\s]*\s+)*-[a-z]*i|mv|rm|truncate|set-content|add-content|out-file|clear-content|remove-item|move-item|rename-item|new-item|set-item|clear-item|tee-object|del|erase|sc|ac|ni|ri|mi)\b|writeFile|writeAllText|writeAllLines|writeAllBytes|appendAllText|appendAllLines|\.write\(|open\([^)]*['"][wa]['"]/i;
+// cp, install, ln and Copy-Item write their last argument only: copying a protected file elsewhere is a read.
 const COPY_TO_PROTECTED =
-  /(^|[\s;&|(])(copy-item|robocopy|xcopy|copy|cp|install|ln)\s.*[\s"'=/\\](?:\.yo-rc\.json|\.jhipster[\\/][^\s"']*)["']?(?:\s+-[^\s]+(?:\s+\S+)?)*\s*$/i;
+  /(^|[\s;&|(])(copy-item|cpi|robocopy|xcopy|copy|cp|install|ln)\s.*[\s"'=/\\](?:\.yo-rc\.json|\.jhipster[\\/][^\s"']*)["']?(?:\s+-[^\s]+(?:\s+\S+)?)*\s*$/i;
 
-/** The parts of a command between ;, &&, ||, | and newlines, ignoring quoted ones. */
+/** The parts of a command between ;, &&, ||, &, | and newlines, ignoring quoted ones. */
 export function shellSegments(command) {
   const parts = [];
   let start = 0;
@@ -144,9 +144,11 @@ export function shellSegments(command) {
       parts.push(command.slice(start, i));
       if (command[i + 1] === '|') i++;
       start = i + 1;
-    } else if (c === '&' && command[i + 1] === '&') {
+    } else if (c === '&') {
+      // Keep redirection operators such as 2>&1 and &> together.
+      if (command[i - 1] === '>' || command[i - 1] === '<' || command[i + 1] === '>') continue;
       parts.push(command.slice(start, i));
-      i++;
+      if (command[i + 1] === '&') i++;
       start = i + 1;
     }
   }
@@ -180,7 +182,43 @@ export function shellTokens(segment) {
 }
 
 const baseName = token => token.split(/[\\/]/).pop() ?? token;
-const executableName = token => baseName(token).replace(/\.(?:cmd|exe|bat|ps1)$/i, '').toLowerCase();
+const ungroup = token => (token ?? '').replace(/^[({!]+/, '').replace(/[)}]+$/, '');
+const executableName = token => ungroup(baseName(token ?? '')).replace(/\.(?:cmd|exe|bat|ps1)$/i, '').toLowerCase();
+
+// Wrappers that run the rest of the segment as a command, and their options that take a value.
+const SHELL_WRAPPERS = new Set(['builtin', 'command', 'env', 'exec', 'ionice', 'nice', 'nohup', 'stdbuf', 'sudo', 'time', 'timeout']);
+const WRAPPER_VALUE_OPTIONS = {
+  env: new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string']),
+  sudo: new Set(['-u', '--user', '-g', '--group', '-p', '--prompt', '-C', '--close-from', '-h', '--host', '-r', '--role', '-t', '--type', '-U', '--other-user', '-T', '--command-timeout']),
+  timeout: new Set(['-s', '--signal', '-k', '--kill-after']),
+  nice: new Set(['-n', '--adjustment']),
+  ionice: new Set(['-c', '--class', '-n', '--classdata', '-p', '--pid', '-P', '--pgid', '-u', '--uid']),
+  stdbuf: new Set(['-i', '--input', '-o', '--output', '-e', '--error']),
+  exec: new Set(['-a']),
+};
+
+function skipWrapperOptions(name, tokens, i) {
+  const valueOptions = WRAPPER_VALUE_OPTIONS[name] ?? new Set();
+  while (i < tokens.length && tokens[i].startsWith('-') && tokens[i] !== '-') {
+    const option = tokens[i++];
+    if (option === '--') break;
+    if (valueOptions.has(option) && i < tokens.length) i++;
+  }
+  return i;
+}
+
+/** Index of the executable in a segment, skipping shell wrappers and leading variable assignments. */
+function commandIndex(tokens) {
+  let i = 0;
+  for (;;) {
+    while (i < tokens.length && /^[({!)}]+$/.test(tokens[i])) i++;
+    while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++;
+    const exe = executableName(tokens[i]);
+    if (!SHELL_WRAPPERS.has(exe)) return i;
+    i = skipWrapperOptions(exe, tokens, i + 1);
+    if (exe === 'timeout' && i < tokens.length && !tokens[i].startsWith('-')) i++;
+  }
+}
 
 /**
  * A shell command that writes .yo-rc.json or .jhipster/*.json, or sets the plugin's escape
@@ -201,9 +239,20 @@ export function configWrite(command) {
  * The helper's two commands that delete model or code: `remove <Entity> --yes` and
  * `apply --allow-removals`. They need the user's approval, whatever the agent decided.
  */
-export function destructiveHelperRun(command) {
+const NESTED_SHELLS = new Set(['bash', 'cmd', 'dash', 'fish', 'ksh', 'powershell', 'pwsh', 'sh', 'zsh']);
+const NESTED_COMMAND_FLAG = /^(?:-[a-z]*c|-command|\/[ck])$/i;
+
+function destructiveHelperRunAt(command, depth) {
+  if (depth > 4) return undefined;
   for (const part of shellSegments(command)) {
     const tokens = shellTokens(part);
+    if (NESTED_SHELLS.has(executableName(tokens[commandIndex(tokens)]))) {
+      for (let i = commandIndex(tokens) + 1; i < tokens.length - 1; i++) {
+        if (!NESTED_COMMAND_FLAG.test(tokens[i])) continue;
+        const nested = destructiveHelperRunAt(tokens[i + 1], depth + 1);
+        if (nested) return nested;
+      }
+    }
     const at = tokens.findIndex(t => baseName(t).toLowerCase() === 'jh.mjs');
     if (at === -1) continue;
     const subcommand = tokens[at + 1];
@@ -219,16 +268,18 @@ export function destructiveHelperRun(command) {
   return undefined;
 }
 
+export function destructiveHelperRun(command) {
+  return destructiveHelperRunAt(command, 0);
+}
+
 function segmentRunsJdl(part) {
   const tokens = shellTokens(part);
-  let i = 0;
-  if (executableName(tokens[i] ?? '') === 'env') i++;
-  while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++;
-  const exe = executableName(tokens[i] ?? '');
+  let i = commandIndex(tokens);
+  const exe = executableName(tokens[i]);
   if (exe === 'npx') {
     i++;
     while (i < tokens.length && tokens[i].startsWith('-')) i++;
-    const pkg = executableName(tokens[i] ?? '');
+    const pkg = executableName(tokens[i]);
     if (pkg !== 'jhipster' && pkg !== 'generator-jhipster') return false;
     i++;
   } else if (exe === 'jhipster' || exe === 'generator-jhipster') {
@@ -237,7 +288,8 @@ function segmentRunsJdl(part) {
     return false;
   }
   while (i < tokens.length && tokens[i].startsWith('-')) i++;
-  return tokens[i] === 'jdl' || tokens[i] === 'import-jdl';
+  const subcommand = ungroup(tokens[i]);
+  return subcommand === 'jdl' || subcommand === 'import-jdl';
 }
 
 function segmentRunsFullJdl(part) {

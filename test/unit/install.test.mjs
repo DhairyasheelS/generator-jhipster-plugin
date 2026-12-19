@@ -113,6 +113,29 @@ test('partial --uninstall keeps the helper while another agent or project still 
   fs.rmSync(projectB, { recursive: true, force: true });
 });
 
+test('uninstall keeps the helper when the installation registry is missing', () => {
+  const homeDir = tmp();
+  const projectA = tmp();
+  const projectB = tmp();
+  install({ ...parseArgs(['--agent', 'cursor', '--hooks']), project: projectA }, { homeDir });
+  install({ ...parseArgs(['--agent', 'cursor', '--hooks']), project: projectB }, { homeDir });
+  const helperHome = path.join(homeDir, '.jhipster-agent-plugin');
+  const helper = path.join(helperHome, 'scripts', 'jh.mjs');
+  fs.rmSync(path.join(helperHome, '.installations.json'));
+
+  install({ ...parseArgs(['--uninstall']), project: projectA }, { homeDir });
+  assert.ok(fs.existsSync(helper), 'other projects may still reference the helper');
+  assert.ok(!fs.existsSync(path.join(projectA, '.cursor', 'skills', 'jhipster-setup')));
+  assert.ok(fs.existsSync(path.join(projectB, '.cursor', 'skills', 'jhipster-setup', 'SKILL.md')));
+  assert.ok(!fs.existsSync(path.join(helperHome, '.installations.json')), 'a missing registry stays unknown');
+
+  install({ ...parseArgs(['--uninstall']), project: projectB }, { homeDir });
+  assert.ok(fs.existsSync(helper), 'without a registry other references cannot be ruled out');
+  fs.rmSync(homeDir, { recursive: true, force: true });
+  fs.rmSync(projectA, { recursive: true, force: true });
+  fs.rmSync(projectB, { recursive: true, force: true });
+});
+
 test('--global writes under the user home', () => {
   const homeDir = tmp();
   install({ ...parseArgs(['--agent', 'opencode', '--global']), project: '/nonexistent' }, { homeDir });

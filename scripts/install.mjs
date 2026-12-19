@@ -162,15 +162,18 @@ export function install(opts, { homeDir = os.homedir(), source = SOURCE } = {}) 
   // 4. The helper home is shared by every agent and project that installed it. Keep track of
   //    owners, and remove the home only when no artifact still references it.
   if (opts.uninstall) {
-    const registry = readRegistry(home);
+    const registryState = readRegistry(home);
+    const registry = registryState.targets;
     for (const target of cleaned) registry.delete(target);
     const remainingRegistry = [...registry].filter(target => pathReferencesHome(target, home));
     const remainingDiscovered = discoveredReferences({ home, project: opts.project, homeDir }).filter(target => !cleaned.has(target));
     const remaining = new Set([...remainingRegistry, ...remainingDiscovered]);
-    if (!opts.dryRun && fs.existsSync(path.join(home, MARKER))) writeRegistry(home, new Set(remainingRegistry));
-    if (remaining.size === 0 && !opts.home && fs.existsSync(path.join(home, MARKER))) remove(home);
+    if (!opts.dryRun && registryState.known && fs.existsSync(path.join(home, MARKER))) writeRegistry(home, new Set(remainingRegistry));
+    // Without a complete registry, another project may still use this helper. Keep it rather than
+    // guess from the current project and global skill folders alone.
+    if (remaining.size === 0 && registryState.known && !opts.home && fs.existsSync(path.join(home, MARKER))) remove(home);
   } else if (touched.size && !opts.dryRun) {
-    const registry = readRegistry(home);
+    const registry = readRegistry(home).targets;
     for (const target of touched) registry.add(target);
     writeRegistry(home, registry);
   }
@@ -184,9 +187,10 @@ function registryPath(home) {
 function readRegistry(home) {
   try {
     const data = JSON.parse(fs.readFileSync(registryPath(home), 'utf8'));
-    return new Set(Array.isArray(data) ? data.filter(p => typeof p === 'string') : []);
+    if (!Array.isArray(data)) return { known: false, targets: new Set() };
+    return { known: true, targets: new Set(data.filter(p => typeof p === 'string')) };
   } catch {
-    return new Set();
+    return { known: false, targets: new Set() };
   }
 }
 
