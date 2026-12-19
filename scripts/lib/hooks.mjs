@@ -383,8 +383,18 @@ export async function validateJdlFile(input) {
     const full = path.resolve(cwd, file);
     if (!fs.existsSync(full)) continue;
     const projectDir = findProjectDir(path.dirname(full));
-    const generator = findGenerator(projectDir ?? path.dirname(full));
-    if (!generator) continue;
+    const start = projectDir ?? path.dirname(full);
+    // A hook runs without the user's approval: only a generator from outside the workspace.
+    const untrusted = [cwd, process.env.CLAUDE_PROJECT_DIR, projectDir, path.dirname(full)];
+    const generator = findGenerator(start, process.env, { untrusted });
+    if (!generator) {
+      if (findGenerator(start)) {
+        reports.push(
+          `${file} was not checked: the only generator-jhipster found is inside the project, and hooks never run code from the project. Run \`${helperCommand()} validate "${file}"\` to check it.`,
+        );
+      }
+      continue;
+    }
     const content = fs.readFileSync(full, 'utf8');
     const result = await validateJdl(content, { projectDir, generator });
     const secrets = findSecrets(content);

@@ -44,6 +44,8 @@ scripts/jh.mjs                    helper CLI: context, validate, apply [--dry-ru
 
 `jh.mjs` resolves generator-jhipster like the global `jhipster` binary does: the project's `node_modules` first, then the `jhipster` on `PATH` (`JHIPSTER_AGENT_GENERATOR` forces one). It runs it with `node <bin>`, no shell, `CI=true` and stdin closed, so a prompt fails at once instead of hanging.
 
+Hooks are the exception. They run on every tool call without asking the user, so they never load code from the workspace: the JDL check on write uses only a generator found outside the session's folder and the project (no `node_modules` walk, and no `PATH` entry, link or `JHIPSTER_AGENT_GENERATOR` folder that resolves inside them). When the project's own generator is the only one, the hook skips the check and tells the agent to run `jh.mjs validate`, a command the user sees and can refuse.
+
 ## Upstream
 
 Each workaround below belongs in generator-jhipster. When it lands there, the plugin calls the generator and drops its own code.
