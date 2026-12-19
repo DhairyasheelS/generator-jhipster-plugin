@@ -93,3 +93,29 @@ export function takeTicket(projectDir, { action, target }, now = Date.now()) {
   }
   return taken;
 }
+
+/** Saves a JSON value under `name` for this project (for example a snapshot taken before a command). */
+export function saveState(projectDir, name, value, now = Date.now()) {
+  const dir = projectState(projectDir, { create: true });
+  // Snapshots of commands whose after-hook never ran (an agent without one) are dropped after an hour.
+  for (const old of fs.readdirSync(dir).filter(n => n.startsWith('snapshot-'))) {
+    try {
+      if (now - fs.statSync(path.join(dir, old)).mtimeMs > 60 * 60 * 1000) fs.rmSync(path.join(dir, old), { force: true });
+    } catch {
+      // Gone already.
+    }
+  }
+  fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify(value), { mode: 0o600 });
+}
+
+/** Reads and deletes a value saved with saveState, or returns undefined. */
+export function takeState(projectDir, name) {
+  const file = path.join(projectState(projectDir), `${name}.json`);
+  try {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.rmSync(file, { force: true });
+    return value;
+  } catch {
+    return undefined;
+  }
+}

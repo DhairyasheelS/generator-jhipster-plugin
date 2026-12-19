@@ -4,6 +4,7 @@
     "sessionStart": [{ "command": "node ./scripts/jh.mjs hook session-start --format cursor" }],
     "preToolUse": [{ "matcher": "Write", "command": "node ./scripts/jh.mjs hook guard-edit --format cursor" }],
     "beforeShellExecution": [{ "command": "node ./scripts/jh.mjs hook guard-bash --format cursor" }],
+    "afterShellExecution": [{ "command": "node ./scripts/jh.mjs hook check-bash --format cursor" }],
     "postToolUse": [{ "matcher": "Write", "command": "node ./scripts/jh.mjs hook validate-jdl --format cursor" }]
   }
 }

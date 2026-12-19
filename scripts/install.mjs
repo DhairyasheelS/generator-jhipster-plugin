@@ -189,6 +189,7 @@ export function addHooks(config, { helper, format }) {
     add('sessionStart', { command: cmd('session-start', f) });
     add('preToolUse', { matcher: 'Write', command: cmd('guard-edit', f) });
     add('beforeShellExecution', { command: cmd('guard-bash', f) });
+    add('afterShellExecution', { command: cmd('check-bash', f) });
     add('postToolUse', { matcher: 'Write', command: cmd('validate-jdl', f) });
     return out;
   }
@@ -197,6 +198,7 @@ export function addHooks(config, { helper, format }) {
   add('PreToolUse', group('Edit|Write|MultiEdit|apply_patch', 'guard-edit'));
   add('PreToolUse', group('Bash', 'guard-bash'));
   add('PostToolUse', group('Edit|Write|MultiEdit|apply_patch', 'validate-jdl', 30));
+  add('PostToolUse', group('Bash', 'check-bash'));
   return out;
 }
 

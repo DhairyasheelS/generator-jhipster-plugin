@@ -10,7 +10,7 @@
 //   jh.mjs files <Entity> [--json]           list the files generated for an entity
 //   jh.mjs remove <Entity> [--yes] [--json]  preview removing an entity; --yes (after the user
 //                                            agreed) deletes its files and shared references
-//   jh.mjs hook <session-start|guard-edit|guard-bash|validate-jdl> [--format claude|cursor]
+//   jh.mjs hook <session-start|guard-edit|guard-bash|check-bash|validate-jdl> [--format claude|cursor]
 //                                            hook entry point (reads the hook input on stdin)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -243,7 +243,7 @@ const unapproved = (command, extra = '') =>
 
 async function hook(name, format) {
   const spec = HOOKS[name];
-  if (!spec) return usage('hook <session-start|guard-edit|guard-bash|validate-jdl> [--format claude|cursor]');
+  if (!spec) return usage('hook <session-start|guard-edit|guard-bash|check-bash|validate-jdl> [--format claude|cursor]');
   let input = {};
   try {
     input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');

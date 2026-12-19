@@ -10,11 +10,11 @@
 // hook must not block the agent.
 import fs from 'node:fs';
 import path from 'node:path';
-import { describeProject, findProjectDir, listEntities } from './project.mjs';
+import { ENTITY_DIR, YO_RC, describeProject, findProjectDir, listEntities } from './project.mjs';
 import { findGenerator } from './generator.mjs';
 import { validateJdl } from './jdl.mjs';
 import { findSecrets } from './secrets.mjs';
-import { issueTicket, markHooksActive } from './state.mjs';
+import { issueTicket, markHooksActive, saveState, takeState } from './state.mjs';
 
 const pluginRoot = () =>
   process.env.JHIPSTER_AGENT_HOME ?? process.env.CLAUDE_PLUGIN_ROOT ?? process.env.PLUGIN_ROOT ?? path.resolve(import.meta.dirname, '..', '..');
@@ -175,7 +175,7 @@ const JDL_RUN = /(^|[\s;&|(])(?:npx\s+(?:-y\s+|--yes\s+)?)?(?:jhipster|generator
  * PreToolUse on shell commands: `jhipster jdl` on a project that already has entities
  * regenerates, with --force, every entity in the file. Send the agent to the selective apply.
  */
-export function guardBash(input) {
+function guardCommand(input) {
   const command = inputCommand(input);
   if (typeof command !== 'string') return undefined;
   if (/\bJHIPSTER_AGENT_STATE_DIR\s*=/.test(command)) {
@@ -223,6 +223,95 @@ export function guardBash(input) {
     'To regenerate everything on purpose (for example to change application options through an application block), prefix the command with JHIPSTER_AGENT_FULL=1.',
   ].join('\n');
   return { deny };
+}
+
+/**
+ * PreToolUse on shell commands. Besides the checks above, a command that goes ahead gets a
+ * snapshot of the generator's files, which the after-hook compares: guessing from the command text
+ * which commands write a file can't be finished (dd, sponge, git apply, a script...), seeing that
+ * the file changed can.
+ */
+export function guardBash(input) {
+  const result = guardCommand(input);
+  if (result?.deny) return result;
+  const projectDir = findProjectDir(inputCwd(input));
+  if (projectDir && typeof inputCommand(input) === 'string') {
+    try {
+      saveState(projectDir, snapshotName(input), snapshotConfig(projectDir));
+    } catch (error) {
+      process.stderr.write(`jhipster plugin: could not snapshot the generator files: ${error.message}\n`);
+    }
+  }
+  return result;
+}
+
+const snapshotName = input => `snapshot-${String(input.tool_use_id ?? 'shell').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80)}`;
+
+/** The content of .yo-rc.json and of every file in .jhipster/, keyed by their relative path. */
+export function snapshotConfig(projectDir) {
+  const files = {};
+  const yoRc = path.join(projectDir, YO_RC);
+  if (fs.existsSync(yoRc)) files[YO_RC] = fs.readFileSync(yoRc, 'utf8');
+  const dir = path.join(projectDir, ENTITY_DIR);
+  if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
+    for (const name of fs.readdirSync(dir)) {
+      const file = path.join(dir, name);
+      if (fs.statSync(file).isFile()) files[`${ENTITY_DIR}/${name}`] = fs.readFileSync(file, 'utf8');
+    }
+  }
+  return files;
+}
+
+/** The files that differ between two snapshots. */
+export function changedConfigFiles(before, after) {
+  const names = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...names].filter(n => before[n] !== after[n]).sort();
+}
+
+/** Puts the generator's files back as they were in `before`. */
+export function restoreConfig(projectDir, before) {
+  const after = snapshotConfig(projectDir);
+  for (const name of changedConfigFiles(before, after)) {
+    const file = path.join(projectDir, ...name.split('/'));
+    if (before[name] === undefined) fs.rmSync(file, { force: true });
+    else {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, before[name]);
+    }
+  }
+}
+
+// Commands that write the generator's files the intended way: the generator, the helper, and git
+// restoring a committed version.
+const GENERATOR_RUN = /(^|[\s;&|("'=])(?:jhipster|generator-jhipster)(?:@\S*)?(?=$|[\s;&|)"'])|[\\/]generator-jhipster[\\/]|jh\.mjs/i;
+const GIT_RESTORE = /(^|[\s;&|(])git\s+(?:-\S+\s+)*(checkout|restore|reset|stash|switch|pull|merge|rebase|cherry-pick|revert)\b/;
+
+/** Whether a command is one that may change .yo-rc.json and .jhipster/ on purpose. */
+export function sanctionedConfigWrite(command) {
+  return GENERATOR_RUN.test(command) || GIT_RESTORE.test(command);
+}
+
+/**
+ * PostToolUse on shell commands: if a command that is not a generator, helper or git run changed
+ * .yo-rc.json or .jhipster/, put the files back and tell the agent.
+ */
+export function checkBash(input) {
+  const projectDir = findProjectDir(inputCwd(input));
+  if (!projectDir) return undefined;
+  const before = takeState(projectDir, snapshotName(input));
+  const command = inputCommand(input);
+  if (!before || typeof command !== 'string') return undefined;
+  if (process.env.JHIPSTER_AGENT_ALLOW_CONFIG_EDITS === '1' || sanctionedConfigWrite(command)) return undefined;
+  const changed = changedConfigFiles(before, snapshotConfig(projectDir));
+  if (!changed.length) return undefined;
+  restoreConfig(projectDir, before);
+  return {
+    block: [
+      `This command changed files the JHipster generator owns (${changed.join(', ')}) without running the generator. They were put back as they were before the command.`,
+      `Change an option with \`jhipster --<option> <value> --force\`, the model with \`${helperCommand()} export\` + edit + \`apply\`, and remove an entity with \`${helperCommand()} remove <Entity>\`.`,
+      ESCAPE_HINT,
+    ].join('\n'),
+  };
 }
 
 /** PostToolUse on file writes: validate written .jdl files and report errors to the agent. */
@@ -289,4 +378,5 @@ export const HOOKS = {
   'guard-edit': { handler: guardEdit, event: 'PreToolUse' },
   'guard-bash': { handler: guardBash, event: 'PreToolUse' },
   'validate-jdl': { handler: validateJdlFile, event: 'PostToolUse' },
+  'check-bash': { handler: checkBash, event: 'PostToolUse' },
 };
