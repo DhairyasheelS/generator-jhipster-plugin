@@ -28,12 +28,50 @@ export const SKIPPED_DIRS = new Set(['node_modules', '.git', 'target', 'build', 
  */
 export const JOURNAL = '.jhipster-agent-restore.json';
 
+function safeEntityName(name) {
+  return typeof name === 'string' && name.length > 0 && name !== '.' && name !== '..'
+    && !name.includes('/') && !name.includes('\\') && !name.includes('\0');
+}
+
+function entityFile(entityDir, name) {
+  if (!safeEntityName(name)) throw new Error('invalid entity name in apply journal');
+  const file = path.join(entityDir, `${name}.json`);
+  const rel = path.relative(entityDir, file);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel) || rel.includes(path.sep)) {
+    throw new Error('entity file escapes .jhipster');
+  }
+  return file;
+}
+
+function journalProblem(journal) {
+  if (!journal || typeof journal !== 'object' || Array.isArray(journal)) return 'the journal must be a JSON object';
+  if (journal.yoRc !== undefined && typeof journal.yoRc !== 'string') return 'yoRc must be a string';
+  const { entities } = journal;
+  if (!entities || typeof entities !== 'object' || Array.isArray(entities)) return 'entities must be an object';
+  for (const [name, text] of Object.entries(entities)) {
+    if (!safeEntityName(name)) return 'an entity name is not a safe .jhipster filename';
+    if (typeof text !== 'string') return 'an entity entry is not a string';
+  }
+  return undefined;
+}
+
+function invalidJournal(reason) {
+  return `Ignoring invalid apply recovery journal ${JOURNAL}: ${reason}. The model was not restored; inspect or remove the journal before applying.`;
+}
+
 /** Puts back .yo-rc.json and .jhipster/ from an interrupted apply's journal. Returns a note, or undefined. */
 export function recoverInterruptedApply(dir) {
   const file = path.join(dir, JOURNAL);
   if (!fs.existsSync(file)) return undefined;
-  const journal = JSON.parse(fs.readFileSync(file, 'utf8'));
-  restoreEntityFiles(dir, new Map(Object.entries(journal.entities ?? {})));
+  let journal;
+  try {
+    journal = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    return invalidJournal(`cannot read JSON (${error.message})`);
+  }
+  const problem = journalProblem(journal);
+  if (problem) return invalidJournal(problem);
+  restoreEntityFiles(dir, new Map(Object.entries(journal.entities)));
   if (typeof journal.yoRc === 'string') fs.writeFileSync(path.join(dir, '.yo-rc.json'), journal.yoRc);
   fs.rmSync(file, { force: true });
   return 'A previous apply was interrupted: .jhipster/ and .yo-rc.json were put back as they were before it, then this JDL was applied. Check `git status` for files the interrupted run had already regenerated.';
@@ -201,7 +239,8 @@ function restoreEntityFiles(dir, before) {
       if (f.endsWith('.json') && !before.has(f.slice(0, -5))) fs.rmSync(path.join(entityDir, f));
     }
   }
-  for (const [name, text] of before) fs.writeFileSync(path.join(entityDir, `${name}.json`), text);
+  if (before.size) fs.mkdirSync(entityDir, { recursive: true });
+  for (const [name, text] of before) fs.writeFileSync(entityFile(entityDir, name), text);
 }
 
 /**

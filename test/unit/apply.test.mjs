@@ -66,6 +66,30 @@ test('copyProject leaves out links that point outside the project', t => {
   assert.equal(fs.lstatSync(path.join(copy, 'B.java')).isSymbolicLink(), false);
 });
 
+test('invalid apply journals are left alone and never delete or write entity files', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'jh-journal-invalid-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const cases = [
+    ['truncated JSON', '{"yoRc":'],
+    ['missing entities', '{"yoRc":null}'],
+    ['traversal entity key', JSON.stringify({ entities: { '../outside': 'x' } })],
+    ['non-string entity content', JSON.stringify({ entities: { Product: { bad: true } } })],
+  ];
+  for (const [label, text] of cases) {
+    const dir = path.join(base, label.replaceAll(' ', '-'));
+    fs.mkdirSync(path.join(dir, '.jhipster'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.yo-rc.json'), '{"after":true}');
+    fs.writeFileSync(path.join(dir, '.jhipster', 'Product.json'), '{"current":true}');
+    fs.writeFileSync(path.join(dir, JOURNAL), text);
+    const note = recoverInterruptedApply(dir);
+    assert.match(note, /invalid apply recovery journal/i, label);
+    assert.equal(fs.readFileSync(path.join(dir, '.jhipster', 'Product.json'), 'utf8'), '{"current":true}', label);
+    assert.equal(fs.readFileSync(path.join(dir, '.yo-rc.json'), 'utf8'), '{"after":true}', `${label}: yo-rc stays`);
+    assert.equal(fs.readFileSync(path.join(dir, JOURNAL), 'utf8'), text, `${label}: journal stays`);
+    assert.equal(fs.existsSync(path.join(base, 'outside.json')), false, `${label}: no traversal file`);
+  }
+});
+
 test('an interrupted apply is recovered from its journal', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jh-journal-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
