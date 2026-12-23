@@ -664,13 +664,125 @@ export function restoreConfig(projectDir, before) {
 }
 
 // Commands that write the generator's files the intended way: the generator, the helper, and git
-// restoring a committed version.
-const GENERATOR_RUN = /(^|[\s;&|("'=])(?:jhipster|generator-jhipster)(?:@\S*)?(?=$|[\s;&|)"'])|[\\/]generator-jhipster[\\/]|jh\.mjs/i;
-const GIT_RESTORE = /(^|[\s;&|(])git\s+(?:-\S+\s+)*(checkout|restore|reset|stash|switch|pull|merge|rebase|cherry-pick|revert)\b/;
+// restoring a committed version. Match whole command segments and their executable, not a mention
+// of `jh.mjs` or `jhipster` in an argument or comment.
+const GENERATOR_NAME = /^(?:jhipster|generator-jhipster)(?:@.+)?$/i;
+const GENERATOR_PATH = /(^|[\\/])generator-jhipster[\\/]/i;
+const NODE_RUNNERS = new Set(['node', 'nodejs']);
+const NODE_VALUE_OPTIONS = new Set([
+  '-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions',
+  '--title', '--env-file', '--env-file-if-exists', '--watch-path', '--test-reporter',
+  '--test-reporter-destination', '--test-concurrency', '--max-old-space-size',
+]);
+const PACKAGE_RUNNERS = new Set(['npx', 'pnpx', 'bunx']);
+const PACKAGE_RUNNER_VALUE_OPTIONS = new Set([
+  '-p', '--package', '-c', '--call', '--shell', '--prefix', '--userconfig', '--registry', '--cache', '--workspace', '-w',
+]);
+const GIT_RESTORE_COMMANDS = new Set(['checkout', 'restore', 'reset', 'stash', 'switch', 'pull', 'merge', 'rebase', 'cherry-pick', 'revert']);
+const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--exec-path']);
+
+const commandToken = token => ungroup(token ?? '').replace(/[<>].*$/s, '');
+const generatorPackage = token => GENERATOR_NAME.test(commandToken(token).toLowerCase());
+
+function nodeScript(tokens, i) {
+  for (; i < tokens.length; i++) {
+    const token = commandToken(tokens[i]);
+    if (token === '--') return commandToken(tokens[i + 1]) || undefined;
+    if (token === '-e' || token === '--eval' || token === '-p' || token === '--print' || /^--(?:eval|print)=/.test(token) || /^-[A-Za-z]*[ep]$/.test(token)) return undefined;
+    if (token.startsWith('-')) {
+      if (NODE_VALUE_OPTIONS.has(token)) i++;
+      continue;
+    }
+    return token || undefined;
+  }
+  return undefined;
+}
+
+function packageRunnerAt(tokens, i) {
+  while (i < tokens.length) {
+    const token = commandToken(tokens[i]);
+    const inline = /^(?:--package|-p)=(.+)$/.exec(token);
+    if (inline) {
+      if (generatorPackage(inline[1])) return true;
+      i++;
+      continue;
+    }
+    if (token === '--') {
+      i++;
+      break;
+    }
+    if (!token.startsWith('-')) break;
+    i++;
+    if (PACKAGE_RUNNER_VALUE_OPTIONS.has(token)) {
+      if (i < tokens.length && generatorPackage(tokens[i])) return true;
+      i++;
+    }
+  }
+  return i < tokens.length && generatorPackage(tokens[i]);
+}
+
+function gitRestoreAt(tokens, i) {
+  for (; i < tokens.length; i++) {
+    const token = commandToken(tokens[i]);
+    if (token === '--') {
+      i++;
+      break;
+    }
+    if (!token.startsWith('-')) break;
+    if (GIT_VALUE_OPTIONS.has(token)) i++;
+  }
+  return i < tokens.length && GIT_RESTORE_COMMANDS.has(commandToken(tokens[i]).toLowerCase());
+}
+
+function sanctionedSegment(tokens, start, exe) {
+  const command = commandToken(tokens[start]);
+  if (GENERATOR_NAME.test(exe) || GENERATOR_PATH.test(command) || exe === 'jh.mjs') return true;
+  if (NODE_RUNNERS.has(exe)) {
+    const script = nodeScript(tokens, start + 1);
+    return script !== undefined && (baseName(script).toLowerCase() === 'jh.mjs' || GENERATOR_PATH.test(script));
+  }
+  if (exe === 'git') return gitRestoreAt(tokens, start + 1);
+  if (PACKAGE_RUNNERS.has(exe)) return packageRunnerAt(tokens, start + 1);
+  if (exe === 'npm' || exe === 'pnpm' || exe === 'yarn' || exe === 'bun') {
+    const subcommand = commandToken(tokens[start + 1]).toLowerCase();
+    if (exe === 'npm' && (subcommand === 'exec' || subcommand === 'x')) return packageRunnerAt(tokens, start + 2);
+    if (exe === 'pnpm' || exe === 'yarn') {
+      if (subcommand === 'dlx' || subcommand === 'exec') return packageRunnerAt(tokens, start + 2);
+    }
+    if (exe === 'bun' && (subcommand === 'x' || subcommand === 'exec')) return packageRunnerAt(tokens, start + 2);
+  }
+  return false;
+}
+
+function sanctionedCommand(command, depth) {
+  if (depth > 8) return false;
+  for (const part of shellSegments(command)) {
+    const tokens = shellTokens(part);
+    const start = commandIndex(tokens);
+    if (start >= tokens.length) continue;
+    const exe = executableName(commandToken(tokens[start]));
+    if (NESTED_SHELLS.has(exe)) {
+      for (let i = start + 1; i < tokens.length - 1; i++) {
+        if (!NESTED_COMMAND_FLAG.test(tokens[i])) continue;
+        const script = commandToken(tokens[i + 1] === '--' ? tokens[i + 2] : tokens[i + 1]);
+        if (script && sanctionedCommand(script, depth + 1)) return true;
+      }
+      continue;
+    }
+    if (exe === 'eval') {
+      const args = tokens.slice(start + 1);
+      if (commandToken(args[0]) === '--') args.shift();
+      if (args.length && sanctionedCommand(args.join(' '), depth + 1)) return true;
+      continue;
+    }
+    if (sanctionedSegment(tokens, start, exe)) return true;
+  }
+  return commandSubstitutions(command).some(nested => sanctionedCommand(nested, depth + 1));
+}
 
 /** Whether a command is one that may change .yo-rc.json and .jhipster/ on purpose. */
 export function sanctionedConfigWrite(command) {
-  return GENERATOR_RUN.test(command) || GIT_RESTORE.test(command);
+  return sanctionedCommand(command, 0);
 }
 
 /** The text a shell command printed, in whichever field the agent passes it. */

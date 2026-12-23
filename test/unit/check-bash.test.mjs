@@ -85,6 +85,41 @@ test('sanctionedConfigWrite does not take a path for a generator run', () => {
   assert.equal(sanctionedConfigWrite('node node_modules/generator-jhipster/dist/cli/jhipster.cjs jdl m.jdl'), true);
 });
 
+test('sanctionedConfigWrite only accepts actual generator, helper and git commands', () => {
+  for (const command of [
+    'jhipster jdl m.jdl',
+    'npx -y generator-jhipster@9.5.0 entities Product',
+    'node "/p/scripts/jh.mjs" apply m.jdl',
+    'node node_modules/generator-jhipster/dist/cli/jhipster.cjs jdl m.jdl',
+    'env JHIPSTER_AGENT_FULL=1 jhipster jdl m.jdl',
+    'git checkout -- .yo-rc.json',
+    'git -C app restore .yo-rc.json',
+    'git stash pop',
+    'bash -c "node /p/scripts/jh.mjs apply m.jdl"',
+  ]) {
+    assert.equal(sanctionedConfigWrite(command), true, command);
+  }
+  for (const command of [
+    'echo jh.mjs',
+    'cat /p/scripts/jh.mjs',
+    'F=.yo-rc.json; rm $F; echo jh.mjs',
+    '# jh.mjs\nrm .yo-rc.json',
+    'echo jhipster',
+    'echo git checkout -- .yo-rc.json',
+    'grep jh.mjs notes.txt',
+    "node -e \"console.log('jh.mjs')\"",
+  ]) {
+    assert.equal(sanctionedConfigWrite(command), false, command);
+  }
+});
+
+test('a command that only mentions jh.mjs cannot suppress restoring a config write', () => {
+  const { pre, post } = run('F=.jhipster/Product.json; rm $F; echo jh.mjs', () => fs.rmSync(path.join(project, '.jhipster', 'Product.json')));
+  assert.equal(pre, undefined);
+  assert.match(post?.block ?? '', /put back/);
+  assert.equal(read('.jhipster/Product.json'), '{"name":"Product"}');
+});
+
 test('the installer adds the after-hook for Codex and Cursor', async () => {
   const { addHooks } = await import('../../scripts/install.mjs');
   const codex = addHooks({}, { helper: 'node "/h/jh.mjs"', format: 'claude' });
