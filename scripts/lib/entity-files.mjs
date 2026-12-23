@@ -8,6 +8,7 @@ import { SKIPPED_DIRS } from './apply.mjs';
 export const kebab = name => name.replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/([A-Z])([A-Z][a-z])/g, '$1-$2').toLowerCase();
 const snake = name => kebab(name).replaceAll('-', '_');
 export const camel = name => name.charAt(0).toLowerCase() + name.slice(1);
+const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Returns the project-relative paths (with `/`) of the files generated for `entity`. */
 export function entityFiles(projectDir, entity) {
@@ -17,7 +18,12 @@ export function entityFiles(projectDir, entity) {
   // A longer entity name that starts with this one (Customer, CustomerOrder) must not match.
   const longer = listEntities(projectDir).filter(n => n !== entity && n.startsWith(entity));
   const k = kebab(entity);
-  const frontend = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const entitySnake = snake(entity);
+  const entityCamel = camel(entity);
+  const frontend = escapeRegExp(k);
+  const addedEntityXml = new RegExp(`_added_entity_(constraints_)?${escapeRegExp(entity)}\\.xml$`);
+  const sharedModelFile = new RegExp(`/shared/model/${frontend}\\.model\\.tsx?$`);
+  const cypressEntityFile = new RegExp(`/cypress/e2e/entity/${frontend}\\.cy\\.ts$`);
   const classNames = new Set();
   const add = suffix => classNames.add(`${entity}${suffix}`);
   // Files named from entityClass (repository, service, resource, criteria, mapper, ...).
@@ -55,12 +61,12 @@ export function entityFiles(projectDir, entity) {
   const matchers = [
     rel => rel === `.jhipster/${entity}.json`,
     (rel, base) => generatedClass(base) && !longer.some(n => base.startsWith(n)),
-    (rel, base) => new RegExp(`_added_entity_(constraints_)?${entity}\\.xml$`).test(base),
-    rel => rel.includes('/fake-data/') && path.posix.basename(rel) === `${snake(entity)}.csv`,
-    rel => rel.includes('/i18n/') && path.posix.basename(rel) === `${camel(entity)}.json`,
+    (rel, base) => addedEntityXml.test(base),
+    rel => rel.includes('/fake-data/') && path.posix.basename(rel) === `${entitySnake}.csv`,
+    rel => rel.includes('/i18n/') && path.posix.basename(rel) === `${entityCamel}.json`,
     rel => rel.includes(`/entities/${k}/`),
-    rel => new RegExp(`/shared/model/${frontend}\\.model\\.tsx?$`).test(rel),
-    rel => new RegExp(`/cypress/e2e/entity/${frontend}\\.cy\\.ts$`).test(rel),
+    rel => sharedModelFile.test(rel),
+    rel => cypressEntityFile.test(rel),
   ];
   const out = [];
   const walk = dir => {

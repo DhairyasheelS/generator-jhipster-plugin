@@ -1,9 +1,12 @@
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { entityFiles } from '../../scripts/lib/entity-files.mjs';
+
+const JH = path.resolve(import.meta.dirname, '../../scripts/jh.mjs');
 
 test('entityFiles finds an entity files by the names JHipster gives them, not a longer entity', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jh-files-'));
@@ -117,4 +120,40 @@ test('entityFiles accounts for entitySuffix and dtoSuffix', () => {
     files.filter(f => !/\/(?:Book|BookDTO)\.java$/.test(f)).sort(),
   );
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('entityFiles escapes regex characters in the entity name', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jh-files-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, '.yo-rc.json'), JSON.stringify({ 'generator-jhipster': { baseName: 'shop' } }));
+  const files = [
+    '.jhipster/Customer.json',
+    'src/main/resources/config/liquibase/changelog/20240101000000_added_entity_Customer.xml',
+    'src/main/webapp/app/shared/model/customer.model.ts',
+    'src/test/javascript/cypress/e2e/entity/customer.cy.ts',
+  ];
+  for (const f of files) {
+    fs.mkdirSync(path.join(dir, path.dirname(f)), { recursive: true });
+    fs.writeFileSync(path.join(dir, f), '{}');
+  }
+  assert.deepEqual(entityFiles(dir, 'Customer('), []);
+  assert.deepEqual(entityFiles(dir, 'Foo['), []);
+  assert.deepEqual(entityFiles(dir, 'Foo.*'), []);
+});
+
+test('jh.mjs files rejects an invalid entity name with a normal CLI error', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jh-files-cli-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, '.yo-rc.json'), JSON.stringify({ 'generator-jhipster': { baseName: 'shop' } }));
+  fs.mkdirSync(path.join(dir, '.jhipster'));
+  fs.writeFileSync(path.join(dir, '.jhipster', 'Customer.json'), '{}');
+
+  const bad = spawnSync(process.execPath, [JH, 'files', 'Foo('], { cwd: dir, encoding: 'utf8' });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /Invalid entity name/);
+  assert.doesNotMatch(bad.stderr, /SyntaxError|Invalid regular expression/);
+
+  const good = spawnSync(process.execPath, [JH, 'files', 'Customer'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(good.status, 0);
+  assert.match(good.stdout, /^\.jhipster\/Customer\.json$/m);
 });

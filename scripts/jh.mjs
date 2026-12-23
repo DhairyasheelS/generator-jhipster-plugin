@@ -14,7 +14,7 @@
 //                                            hook entry point (reads the hook input on stdin)
 import fs from 'node:fs';
 import path from 'node:path';
-import { describeProject, findProjectDir } from './lib/project.mjs';
+import { ENTITY_NAME, describeProject, findProjectDir, oneLine } from './lib/project.mjs';
 import { findGenerator } from './lib/generator.mjs';
 import { validateJdl } from './lib/jdl.mjs';
 import { applyJdl } from './lib/apply.mjs';
@@ -184,6 +184,12 @@ function files(entity, json) {
   const projectDir = findProjectDir(process.cwd());
   if (!projectDir) {
     process.stderr.write('Not inside a JHipster project.\n');
+    return 1;
+  }
+  if (!ENTITY_NAME.test(entity)) {
+    process.stderr.write(
+      `Invalid entity name ${JSON.stringify(oneLine(entity).slice(0, 80))}. Entity names start with a letter and contain only letters and digits.\n`,
+    );
     return 1;
   }
   const list = entityFiles(projectDir, entity);
